@@ -105,12 +105,13 @@ public class LoopStateTests
         private readonly HttpClient _http;
         private int _dsCalls;
         public string SiteChanges = """[{"created_at":"2026-10-23T18:00:00.000Z"}]""";
+        public Func<HttpRequestMessage, string>? DeviceStatus;
 
         private Patient()
         {
             Ns.Route("/api/v1/entries.json", Entries())
                 .Route("/api/v1/profiles.json", Profile)
-                .Route("/api/v1/devicestatus.json", _ => _dsCalls++ == 0 ? Ds1 : Ds2)
+                .Route("/api/v1/devicestatus.json", r => DeviceStatus?.Invoke(r) ?? (_dsCalls++ == 0 ? Ds1 : Ds2))
                 .Route("/api/v1/treatments.json", r => FakeNightscout.Query(r, "find[eventType]") switch
                 {
                     "Sensor Start" => """[{"created_at":"2026-10-20T09:15:00.123+02:00"}]""",
@@ -293,10 +294,48 @@ public class LoopStateTests
         Assert.All(p.Ns.Requests, r => Assert.Contains("token=token-for-tests", r, StringComparison.Ordinal));
         Assert.Equal(1, p.Ns.Count("/api/v1/entries.json"));
         Assert.Equal(1, p.Ns.Count("/api/v1/devicestatus.json"));
+        Assert.Contains(p.Ns.Requests, r => r.StartsWith("/api/v1/devicestatus.json", StringComparison.Ordinal)
+            && r.Contains("count=1", StringComparison.Ordinal)
+            && r.Contains("find%5Bcreated_at%5D%5B%24gte%5D=2026-10-23T12%3A00%3A00.000Z", StringComparison.Ordinal)
+            && r.Contains("find%5B%24or%5D%5B0%5D%5Bloop%5D%5B%24exists%5D=true", StringComparison.Ordinal)
+            && r.Contains("find%5B%24or%5D%5B1%5D%5Bopenaps%5D%5B%24exists%5D=true", StringComparison.Ordinal));
         Assert.Equal(1, p.Ns.Count("/api/v1/profiles.json"));
         Assert.Equal(1, p.Ns.Count("/api/v2/properties/dbsize"));
         Assert.Contains(p.Ns.Requests, r => r.StartsWith("/api/v1/entries.json", StringComparison.Ordinal)
             && r.Contains("count=2304", StringComparison.Ordinal) && r.Contains("find%5Btype%5D%5B%24ne%5D=cal", StringComparison.Ordinal));
+    }
+
+    private const string Connector =
+        """[{"created_at":"2026-10-24T12:04:28Z","device":"pro-connect-librelinkup","librelinkup":{"sensor":{"warmupMinutes":60}}}]""";
+
+    [Fact]
+    public async Task DeviceStatus_AsksForTheNewestDocumentWithLoopData()
+    {
+        using var p = await Patient.FollowAsync();
+        p.DeviceStatus = r => FakeNightscout.Query(r, "find[$or][0][loop][$exists]") == "true" ? Ds2 : Connector;
+        p.Now = D("2026-10-24T12:05:00Z");
+        await p.RefreshAsync();
+
+        var s = p.State.BuildSnapshot(Sv, p.Now)!;
+        Assert.Equal(1.1, N(s, "iob"));
+        Assert.Equal(54.0, N(s, "battery"));
+        Assert.Equal(2, p.Ns.Count("/api/v1/devicestatus.json"));
+        var part = p.State.Bundle()["parts"]!["devicestatus"]!["data"]!.AsArray();
+        Assert.Equal("loop://iPhone", part.Single()!["device"]!.ToString());
+    }
+
+    [Fact]
+    public async Task DeviceStatus_WithoutLoopDocuments_FallsBackToTheNewestDocument()
+    {
+        using var p = await Patient.FollowAsync();
+        const string uploaderOnly = """[{"created_at":"2026-10-24T12:04:00Z","device":"xDrip","uploader":{"battery":77}}]""";
+        p.DeviceStatus = r => FakeNightscout.Query(r, "find[$or][0][loop][$exists]") == "true" ? "[]" : uploaderOnly;
+        p.Now = D("2026-10-24T12:05:00Z");
+        await p.RefreshAsync();
+
+        Assert.Equal(3, p.Ns.Count("/api/v1/devicestatus.json"));
+        var part = p.State.Bundle()["parts"]!["devicestatus"]!["data"]!.AsArray();
+        Assert.Equal("xDrip", part.Single()!["device"]!.ToString());
     }
 
     [Fact]

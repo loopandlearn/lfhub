@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace LFHub.Engine.State;
 
 /// <summary>
-/// What LoopFollow keeps from the devicestatus documents it fetches (count=1),
+/// What LoopFollow keeps from the devicestatus document it fetches (LoopRecordQuery),
 /// field by field as DeviceStatus.swift, DeviceStatusLoop.swift and
 /// DeviceStatusOpenAPS.swift write it. A field keeps its value until a document
 /// replaces or clears it.
@@ -55,6 +55,19 @@ internal sealed partial class DeviceStatusState
     private long _seq;
 
     public static readonly string[] PredictionTypes = ["ZT", "IOB", "COB", "UAM"];
+
+    /// <summary>
+    /// DeviceStatusSummary.loopRecordQuery: the newest document from the last day with
+    /// `loop` or `openaps` data. Other uploaders, such as Nightscout Pro's LibreLinkUp
+    /// connector, add documents without loop data between the loop's own.
+    /// </summary>
+    public static Dictionary<string, string> LoopRecordQuery(DateTime now) => new()
+    {
+        ["find[created_at][$gte]"] = now.AddDays(-1).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture),
+        ["find[$or][0][loop][$exists]"] = "true",
+        ["find[$or][1][openaps][$exists]"] = "true",
+        ["count"] = "1",
+    };
 
     /// <summary>
     /// Processes one devicestatus response. Returns false for a response LoopFollow
