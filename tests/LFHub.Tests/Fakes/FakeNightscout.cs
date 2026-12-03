@@ -26,6 +26,11 @@ internal sealed class FakeNightscout(string host = "ns.example.org") : HttpMessa
 
     public int Count(string path) => Requests.Count(r => r.StartsWith(path, StringComparison.Ordinal));
 
+    /// Devicestatus polls: the loop-record query each poll starts with, without the
+    /// fallback for an empty answer.
+    public int DeviceStatusPolls() => Requests.Count(r =>
+        r.StartsWith("/api/v1/devicestatus.json", StringComparison.Ordinal) && r.Contains("%24or", StringComparison.Ordinal));
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         var uri = request.RequestUri!;

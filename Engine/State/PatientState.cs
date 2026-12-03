@@ -422,14 +422,20 @@ public sealed class PatientState : IDisposable
         }
     }
 
-    /// DeviceStatus.swift webLoadNSDeviceStatus.
+    /// DeviceStatus.swift webLoadNSDeviceStatus: the newest document with loop data
+    /// (DeviceStatusSummary.loopRecordQuery), and the newest document of any kind when
+    /// the last day has none.
     private async Task FetchDeviceStatusAsync(CancellationToken ct)
     {
         JsonNode? response;
         try
         {
             response = await GetAsync("devicestatus", "/api/v1/devicestatus.json",
-                new Dictionary<string, string> { ["count"] = "1" }, ct, "devicestatus");
+                DeviceStatusState.LoopRecordQuery(UtcNow()), ct);
+            if (response is JsonArray { Count: 0 })
+                response = await GetAsync("devicestatus", "/api/v1/devicestatus.json",
+                    new Dictionary<string, string> { ["count"] = "1" }, ct);
+            KeepBundlePart("devicestatus", response);
         }
         catch (FetchFailed)
         {
