@@ -34,7 +34,7 @@ public class LiveActivityTests
         Assert.Equal("activity-token", push.Token);
         Assert.Equal("update", push.Aps["event"]!.GetValue<string>());
         Assert.Equal(Unix(h.Now), push.Aps["timestamp"]!.GetValue<long>());
-        Assert.Equal(Unix(h.Now.AddMinutes(15)), push.Aps["stale-date"]!.GetValue<long>());
+        Assert.Equal(Unix(h.Now.AddMinutes(12)), push.Aps["stale-date"]!.GetValue<long>());
         var content = push.Aps["content-state"]!;
         Assert.Equal("hub", content["reason"]!.GetValue<string>());
         Assert.Equal(Unix(h.Now), content["seq"]!.GetValue<long>());
@@ -56,6 +56,25 @@ public class LiveActivityTests
     }
 
     [Fact]
+    public async Task Heartbeat_KeepsTheStaleDateOfTheReadingItShows()
+    {
+        var (h, _) = await ActivityAsync();
+        var readingAt = h.Now;
+        await h.TicksAsync(TimeSpan.FromMinutes(5));
+        Assert.Equal(2, h.Apns.LiveActivities.Count);
+        Assert.Equal(Unix(readingAt.AddMinutes(12)), h.Apns.LiveActivities[^1].Aps["stale-date"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public async Task NewReading_MovesTheStaleDate()
+    {
+        var (h, _) = await ActivityAsync();
+        h.NextReading(131);
+        await h.NewDataAsync();
+        Assert.Equal(Unix(h.Now.AddMinutes(12)), h.Apns.LiveActivities[^1].Aps["stale-date"]!.GetValue<long>());
+    }
+
+    [Fact]
     public async Task NewReading_IsSentAtOnce()
     {
         var (h, _) = await ActivityAsync();
@@ -74,7 +93,7 @@ public class LiveActivityTests
         Assert.Equal("start", push.Aps["event"]!.GetValue<string>());
         Assert.Equal("GlucoseLiveActivityAttributes", push.Aps["attributes-type"]!.GetValue<string>());
         Assert.Equal("LoopFollow", push.Aps["attributes"]!["title"]!.GetValue<string>());
-        Assert.Equal(Unix(h.Now.AddMinutes(15)), push.Aps["stale-date"]!.GetValue<long>());
+        Assert.Equal(Unix(h.Now.AddMinutes(12)), push.Aps["stale-date"]!.GetValue<long>());
         Assert.Equal("passive", push.Aps["interruption-level"]!.GetValue<string>());
         Assert.Equal("", push.Aps["alert"]!["title"]!.GetValue<string>());
         Assert.Equal(Unix(h.Now.AddMinutes(10)).ToString(System.Globalization.CultureInfo.InvariantCulture), push.Headers!["apns-expiration"]);

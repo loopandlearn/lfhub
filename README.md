@@ -355,8 +355,9 @@ The app starts the activity and reports its push token, the push-to-start token
 and the renewal deadline. While `liveActivity` is on, the hub sends the content
 state LoopFollow itself would send (same keys, `reason: "hub"`, Unix seconds as
 `seq`) whenever the snapshot changes, and at least every 5 minutes. Each update
-carries a `stale-date` 15 minutes ahead, so the Lock Screen shows when the hub
-has stopped sending. At the deadline (7.5 hours after start) the hub starts a
+carries a `stale-date` 12 minutes after the reading it shows, as the app's own
+updates do, so the Lock Screen marks an old reading whether or not the hub is
+still sending. At the deadline (7.5 hours after start) the hub starts a
 new activity through push-to-start; the old activity keeps updating until the
 app reports the new one's token. Until then the deadline stays, and the renewal
 is retried 30 minutes after each attempt. A new activity token takes the
