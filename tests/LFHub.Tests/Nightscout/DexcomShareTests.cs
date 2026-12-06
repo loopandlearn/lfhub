@@ -230,7 +230,7 @@ public class DexcomShareTests
         var state = Dexcom(clock, new FakeDexcom(clock) { NewestAge = 20 * 60 }, ns: ns);
         await state.RefreshAsync(false, TestContext.Current.CancellationToken);
         Assert.Equal(1, ns.Count("/api/v1/entries.json"));
-        Assert.Equal(1, ns.Count("/api/v1/devicestatus.json"));
+        Assert.Equal(1, ns.DeviceStatusPolls());
         Assert.Equal(1, ns.Count("/api/v1/profiles.json"));
         Assert.Equal(Unix(clock.Now) - 120, state.BuildSnapshot(ClientSettings.Default, clock.Now)?["updatedAt"]?.GetValue<double>());
     }

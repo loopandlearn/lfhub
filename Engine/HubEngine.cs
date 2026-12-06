@@ -53,9 +53,6 @@ public sealed partial class HubEngine : BackgroundService
     /// When each device's activity renewal was last attempted. Updates to the old
     /// activity keep its last push time moving, so the retry is timed from this.
     private readonly ConcurrentDictionary<Guid, DateTime> _lastRenewalAttempt = new();
-    /// A hub-driven activity goes stale this long after its last update, so the
-    /// Lock Screen shows when the hub has stopped sending.
-    private static readonly TimeSpan LiveActivityStaleAfter = TimeSpan.FromMinutes(15);
 
     private readonly IHubStore _store;
     private readonly IApnsClient _apns;
@@ -577,7 +574,7 @@ public sealed partial class HubEngine : BackgroundService
         {
             ["timestamp"] = Unix(now),
             ["event"] = "update",
-            ["stale-date"] = Unix(now + LiveActivityStaleAfter),
+            ["stale-date"] = StaleDate(snapshot),
             ["content-state"] = ContentState(snapshot, now),
         };
         var result = await _apns.SendLiveActivityAsync(device.Apns, la.Token, aps, ct);
@@ -611,7 +608,7 @@ public sealed partial class HubEngine : BackgroundService
         {
             ["timestamp"] = Unix(now),
             ["event"] = "start",
-            ["stale-date"] = Unix(now + LiveActivityStaleAfter),
+            ["stale-date"] = StaleDate(snapshot),
             ["attributes-type"] = "GlucoseLiveActivityAttributes",
             ["attributes"] = new JsonObject { ["title"] = "LoopFollow" },
             ["content-state"] = ContentState(snapshot, now),
@@ -646,6 +643,11 @@ public sealed partial class HubEngine : BackgroundService
     };
 
     private static long Unix(DateTime utc) => (long)(utc - DateTime.UnixEpoch).TotalSeconds;
+
+    /// A hub-driven activity goes stale <see cref="StaleAfter"/> after the reading it shows,
+    /// the same as the app's own updates, so a heartbeat with an old reading keeps it stale.
+    private static long StaleDate(JsonObject snapshot) =>
+        (long)(snapshot["updatedAt"]!.GetValue<double>() + StaleAfter.TotalSeconds);
 
     private sealed record ParsedExport(string Hash, IReadOnlyList<Alarms.Alarm> Alarms, Alarms.AlarmConfiguration Config);
 

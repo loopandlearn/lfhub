@@ -75,9 +75,9 @@ public sealed class CadenceTests : IDisposable
         await At(0);
         Assert.Equal(Start, _state.LastDeviceStatusCheck);
         await At(260);
-        Assert.Equal(1, _ns.Count("/api/v1/devicestatus.json"));
+        Assert.Equal(1, _ns.DeviceStatusPolls());
         await At(270);
-        Assert.Equal(2, _ns.Count("/api/v1/devicestatus.json"));
+        Assert.Equal(2, _ns.DeviceStatusPolls());
     }
 
     [Fact]
@@ -88,14 +88,14 @@ public sealed class CadenceTests : IDisposable
         _state.NotifyDataUpdate(delta.RootElement);
         await At(30);
         Assert.Equal(2, _ns.Count("/api/v1/entries.json"));
-        Assert.Equal(1, _ns.Count("/api/v1/devicestatus.json"));
+        Assert.Equal(1, _ns.DeviceStatusPolls());
         Assert.Equal(1, TreatmentFetches());
 
         using var full = JsonDocument.Parse("""{"sgvs":[]}""");
         _state.NotifyDataUpdate(full.RootElement);
         await At(60);
         Assert.Equal(3, _ns.Count("/api/v1/entries.json"));
-        Assert.Equal(2, _ns.Count("/api/v1/devicestatus.json"));
+        Assert.Equal(2, _ns.DeviceStatusPolls());
         Assert.Equal(1, _ns.Count("/api/v2/properties/dbsize"));
     }
 

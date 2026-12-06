@@ -1,4 +1,7 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using LFHub.Nightscout;
@@ -68,9 +71,9 @@ public sealed class NightscoutStreamTests : IAsyncLifetime
         return text;
     }
 
-    private static async Task WaitForAsync(Func<bool> condition)
+    private static async Task WaitForAsync(Func<bool> condition, int attempts = 200)
     {
-        for (var i = 0; i < 200 && !condition(); i++) await Task.Delay(25, Ct);
+        for (var i = 0; i < attempts && !condition(); i++) await Task.Delay(25, Ct);
         Assert.True(condition());
     }
 
@@ -126,6 +129,61 @@ public sealed class NightscoutStreamTests : IAsyncLifetime
         Assert.False(authorized);
         Assert.Empty(_received);
         Assert.Null(_query);
+    }
+
+    [Fact]
+    public async Task Session_ToAServerThatStopsAnsweringPings_IsReportedClosedAndRetried()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var accepted = 0;
+        var held = new List<TcpClient>();
+        var serving = Task.Run(async () =>
+        {
+            while (true)
+            {
+                var client = await listener.AcceptTcpClientAsync(Ct);
+                Interlocked.Increment(ref accepted);
+                held.Add(client);
+                // Completes the upgrade and then reads nothing, so pings go unanswered.
+                var net = client.GetStream();
+                var buffer = new byte[4096];
+                var read = await net.ReadAsync(buffer, Ct);
+                var request = Encoding.ASCII.GetString(buffer, 0, read);
+                var key = request.Split("\r\n")
+                    .First(l => l.StartsWith("Sec-WebSocket-Key:", StringComparison.OrdinalIgnoreCase))
+                    .Split(':', 2)[1].Trim();
+#pragma warning disable CA5350 // RFC 6455 fixes SHA-1 for the accept key.
+                var accept = Convert.ToBase64String(SHA1.HashData(
+                    Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+#pragma warning restore CA5350
+                await net.WriteAsync(Encoding.ASCII.GetBytes(
+                    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+                    $"Sec-WebSocket-Accept: {accept}\r\n\r\n"), Ct);
+            }
+        }, Ct);
+
+        var log = new ListLogger();
+        var closed = 0;
+        var stream = new NightscoutStream($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}",
+            "ns-token", "test", log, new HttpMessageInvoker(SourceAddress.Handler(true)),
+            onDataUpdate: _ => { },
+            onAuthorized: () => { },
+            onClosed: () => Interlocked.Increment(ref closed))
+        {
+            KeepAlive = options =>
+            {
+                options.KeepAliveInterval = TimeSpan.FromMilliseconds(300);
+                options.KeepAliveTimeout = TimeSpan.FromMilliseconds(300);
+            },
+        };
+        await stream.StartAsync();
+        await WaitForAsync(() => closed == 1);
+        Assert.Contains(log.Lines, l => l.Contains("socket session ended", StringComparison.Ordinal));
+        await WaitForAsync(() => accepted == 2, attempts: 400);
+
+        await stream.DisposeAsync();
+        foreach (var client in held) client.Dispose();
     }
 
     [Fact]
