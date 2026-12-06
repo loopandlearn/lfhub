@@ -41,6 +41,9 @@ public sealed class NightscoutStream : IAsyncDisposable
     private ClientWebSocket? _ws;
     private Task? _supervisor;
 
+    /// How each session's websocket is kept alive; replaceable for tests.
+    internal Action<ClientWebSocketOptions> KeepAlive { get; init; } = ConfigureKeepAlive;
+
     /// <summary>True while a websocket session is established.</summary>
     public bool Connected => _ws is { State: WebSocketState.Open };
 
@@ -89,7 +92,7 @@ public sealed class NightscoutStream : IAsyncDisposable
                 await RunSessionAsync(ct);
                 delay = InitialReconnectDelay;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 break;
             }
@@ -122,7 +125,7 @@ public sealed class NightscoutStream : IAsyncDisposable
     private async Task RunSessionAsync(CancellationToken ct)
     {
         using var ws = new ClientWebSocket();
-        ConfigureKeepAlive(ws.Options);
+        KeepAlive(ws.Options);
         _ws = ws;
         await ws.ConnectAsync(_wsUri, _invoker, ct);
 
