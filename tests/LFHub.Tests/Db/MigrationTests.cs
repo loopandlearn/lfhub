@@ -36,6 +36,38 @@ public class MigrationTests(PostgresFixture db) : IClassFixture<PostgresFixture>
     }
 
     [Fact]
+    public async Task ModeSince_IsAddedToDevicesThatHoldAMode_AndSetByTheirNextReport()
+    {
+        var dataSource = await db.EmptyDatabaseAsync();
+        var store = new HubStore(dataSource, db.Box);
+        store.Migrate(HubStore.SchemaVersion - 1);
+        var reported = new DateTime(2026, 12, 7, 22, 0, 0, DateTimeKind.Utc);
+        await using (var insert = dataSource.CreateCommand("""
+            INSERT INTO lfhub.patients (id, name) VALUES ('00000000-0000-0000-0000-000000000001', 'Patient');
+            INSERT INTO lfhub.devices (id, patient_id, name, role, key_hash, mode_id, mode_reported_at, mode_received_at, mode_token_hash)
+                VALUES ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-000000000001', 'a', 'admin', 'h1',
+                        'night', @r, @r, 'token-hash');
+            """))
+        {
+            insert.Parameters.AddWithValue("r", reported);
+            await insert.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+
+        store.Migrate();
+
+        var id = Guid.Parse("00000000-0000-0000-0000-00000000000a");
+        var device = await store.DeviceAsync(id);
+        Assert.Equal("night", device!.ModeId);
+        Assert.Equal(reported, device.ModeReportedAt);
+        Assert.Null(device.ModeSince);
+
+        // The first report after the migration sets since, also for the same mode.
+        var report = await store.ReportModeAsync("token-hash", "night", reported.AddMinutes(5), reported.AddMinutes(5));
+        Assert.Equal(reported.AddMinutes(5), report!.Since);
+        Assert.False(report.Changed);
+    }
+
+    [Fact]
     public async Task OnePatientPerHub_MigratesAnEmptyDatabase()
     {
         var store = new HubStore(await db.EmptyDatabaseAsync(), db.Box);

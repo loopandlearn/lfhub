@@ -37,8 +37,9 @@ internal static class AlarmTestKit
         new() { LastBGChecked = now.AddMinutes(-1), LastLoopingChecked = now.AddMinutes(-1) };
 
     public static AlarmEvaluation Eval(IEnumerable<Alarm> alarms, AlarmData data, DateTime now, AlarmState? state = null,
-        AlarmConfiguration? cfg = null, TimeZoneInfo? tz = null, bool mmol = false, AlarmTextContext? text = null) =>
-        AlarmEvaluator.Evaluate(alarms.ToList(), cfg ?? Cfg(), data, state ?? Fresh(now), now, tz ?? Utc, mmol, text);
+        AlarmConfiguration? cfg = null, TimeZoneInfo? tz = null, bool mmol = false, AlarmTextContext? text = null,
+        string? modeId = null) =>
+        AlarmEvaluator.Evaluate(alarms.ToList(), cfg ?? Cfg(), data, state ?? Fresh(now), now, tz ?? Utc, mmol, text, modeId);
 
     public static Alarm A(AlarmType t, Action<Alarm>? edit = null)
     {
@@ -63,6 +64,7 @@ internal static class AlarmTestKit
     {
         var c = s.Clone();
         c.CurrentAlarmId = null;
+        c.CurrentAlarmLevel = null;
         return c;
     }
 

@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using LFHub.Db;
 using LFHub.Engine;
+using LFHub.Engine.Alarms;
 using LFHub.Engine.State;
 using LFHub.Nightscout;
 
@@ -30,6 +31,9 @@ public sealed record TestAlarmRequest(string? Title, string? Sound, int? DelaySe
 /// <param name="ActivityToken">Null leaves it as stored; empty means the activity is gone.</param>
 /// <param name="RenewBy">The activity's renewal deadline, Unix seconds.</param>
 public sealed record LiveActivityRequest(string? ActivityToken, string? PushToStartToken, double? RenewBy);
+/// <param name="ModeId">The alarm mode a Focus selects; null or missing for none, which is Default.</param>
+/// <param name="ReportedAt">When the phone took the mode, ISO-8601.</param>
+public sealed record ModeReportRequest(string? ModeId, DateTimeOffset? ReportedAt);
 
 public static partial class HubApi
 {
@@ -53,6 +57,10 @@ public static partial class HubApi
         var testAlarms = new SlidingWindowLimiter<Guid>(1, TimeSpan.FromMinutes(1), time);
         // Delivery receipts, across the hub: a family's phones post a few a minute.
         var receipts = new SlidingWindowLimiter<string>(120, TimeSpan.FromMinutes(1), time);
+        // Mode reports: a phone reports on each Focus change and each time the app runs. Reports with
+        // a token no device holds share one bucket across the hub.
+        var unknownModeTokens = new SlidingWindowLimiter<string>(240, TimeSpan.FromMinutes(1), time);
+        var modeReportsPerToken = new SlidingWindowLimiter<string>(30, TimeSpan.FromMinutes(1), time);
 
         // Every request body is limited; an alarm export is a few KB.
         app.Use(async (ctx, next) =>
@@ -241,12 +249,63 @@ public static partial class HubApi
             return Results.NoContent();
         });
 
+        // A phone's alarm mode, from the extension that runs its Focus filter or from the app. The mode
+        // token is the credential, so the call takes no device key; it is never logged. A report older
+        // than the mode the hub holds is not taken; a change of mode starts an alarm check at once.
+        v1.MapPut("/mode/{token}", async (string token, ModeReportRequest req, HttpContext ctx, HubStore store,
+            HubEngine engine, ILogger<HubEngine> log) =>
+        {
+            if (!AlarmReceipts.IsWellFormed(token))
+                return Results.Problem("unknown mode token", statusCode: 404);
+            var hash = AlarmReceipts.Hash(token);
+            if (!await store.ModeTokenKnownAsync(hash))
+                return unknownModeTokens.TryTake("unknown")
+                    ? Results.Problem("unknown mode token", statusCode: 404)
+                    : TooManyRequests(ctx, "too many mode reports");
+            if (!modeReportsPerToken.TryTake(hash)) return TooManyRequests(ctx, "too many mode reports");
+            if (req.ReportedAt is not { } reportedAt)
+                return Results.Problem("reportedAt is required", statusCode: 400);
+            var modeId = string.IsNullOrEmpty(req.ModeId) ? null : req.ModeId;
+            if (modeId is { Length: > MaxModeIdLength })
+                return Results.Problem($"modeId is at most {MaxModeIdLength} characters", statusCode: 400);
+
+            if (await store.ReportModeAsync(hash, modeId, reportedAt.UtcDateTime, time.GetUtcNow().UtcDateTime)
+                is not { } report)
+                return Results.Problem("unknown mode token", statusCode: 404);
+            var device = await store.DeviceAsync(report.DeviceId);
+            var (known, effective) = AlarmModes.Resolve(report.ModeId,
+                device is null ? null : engine.AlarmExport(device)?.Config.Modes);
+            if (report.Changed)
+            {
+                log.LogInformation("Alarm mode of {Device} is {Mode}{Unknown}", report.DeviceId,
+                    report.ModeId ?? AlarmModes.DefaultId, known ? "" : " (not in its alarm modes: Default)");
+                engine.Kick(report.PatientId, immediate: true);
+            }
+            else if (!report.Applied)
+            {
+                log.LogInformation("Alarm mode report from {Device} not taken: older than the mode the hub holds",
+                    report.DeviceId);
+            }
+            return Results.Ok(new
+            {
+                modeId = report.ModeId,
+                known,
+                effective,
+                reportedAt = report.ReportedAt,
+                receivedAt = report.ReceivedAt,
+                since = report.Since,
+                applied = report.Applied,
+            });
+        });
+
         v1.MapGet("/me", async (HttpContext ctx, HubStore store, HubEngine engine) =>
         {
             if (await Authenticate(ctx, store) is not { } device) return Results.Unauthorized();
             var patient = await store.GetPatientAsync(device.PatientId);
             var live = engine.Status(device.PatientId);
-            var alarmCount = engine.AlarmExport(device)?.Alarms.Count;
+            var export = engine.AlarmExport(device);
+            var alarmCount = export?.Alarms.Count;
+            var (modeKnown, modeEffective) = AlarmModes.Resolve(device.ModeId, export?.Config.Modes);
             return Results.Ok(new
             {
                 hub = new { version = HubInfo.Version, api = HubInfo.Api, features = HubInfo.Features, channel = HubInfo.Channel },
@@ -270,6 +329,15 @@ public static partial class HubApi
                     activeAlarm = device.ActiveAlarm is { } act
                         ? new { alarmId = act.AlarmId, title = act.Title, firedAt = act.FiredAt, lastPushAt = act.LastPushAt, lastPushStatus = act.LastPushStatus, deliveredAt = act.DeliveredAt }
                         : null,
+                    mode = new
+                    {
+                        id = device.ModeId,
+                        known = modeKnown,
+                        effective = modeEffective,
+                        reportedAt = device.ModeReportedAt,
+                        receivedAt = device.ModeReceivedAt,
+                        since = device.ModeSince,
+                    },
                     liveActivity = new
                     {
                         registered = device.LiveActivity.Token is not null,
@@ -417,7 +485,7 @@ public static partial class HubApi
             if (await Authenticate(ctx, store) is not { } device) return Results.Unauthorized();
             using var reader = new StreamReader(ctx.Request.Body);
             var json = await reader.ReadToEndAsync();
-            if (!HubEngine.TryParseAlarms(json, out var parsed, out var skipped, out var error))
+            if (!HubEngine.TryParseAlarms(json, out var parsed, out var skipped, out var unknownLevels, out var error))
                 return Results.Problem(error, statusCode: 400);
             if (parsed.Alarms.Count + skipped > MaxAlarms)
                 return Results.Problem($"an alarm export holds at most {MaxAlarms} alarms", statusCode: 400);
@@ -431,8 +499,21 @@ public static partial class HubApi
                 parsed.Config.MuteUntil > DateTime.UtcNow ? $"until {parsed.Config.MuteUntil:HH:mm}Z" : "off");
             if (skipped > 0)
                 log.LogWarning("Alarms from {Device}: {Skipped} of an unknown type or option skipped", device.Id, skipped);
+            if (unknownLevels > 0)
+                log.LogWarning("Alarms from {Device}: {Count} mode levels this hub does not know, taken as repeat",
+                    device.Id, unknownLevels);
             engine.Kick(device.PatientId, immediate: true);
             return Results.NoContent();
+        });
+
+        // A new mode token for the device, for PUT /v1/mode/{token}; the one it had stops working.
+        v1.MapPost("/device/modetoken", async (HttpContext ctx, HubStore store, ILogger<HubEngine> log) =>
+        {
+            if (await Authenticate(ctx, store) is not { } device) return Results.Unauthorized();
+            var token = AlarmReceipts.NewToken();
+            await store.SetModeTokenAsync(device.Id, AlarmReceipts.Hash(token));
+            log.LogInformation("Mode token issued to {Device}", device.Id);
+            return Results.Ok(new { token });
         });
 
         // The app snoozed or acknowledged the alarm (any of its snooze paths).
@@ -729,6 +810,9 @@ public static partial class HubApi
 
     /// The most alarms an export may hold; LoopFollow has some 25 alarm types.
     private const int MaxAlarms = 200;
+
+    /// The longest alarm mode id a phone may report; LoopFollow's are "default", "night" or a UUID.
+    private const int MaxModeIdLength = 64;
 
     /// An APNs device token: hex, 32 bytes today, and Apple allows it to grow.
     [GeneratedRegex("^[0-9A-Fa-f]{1,200}\\z")]

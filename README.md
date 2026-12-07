@@ -33,7 +33,7 @@ under different Apple teams.
 
 ## API
 
-All `/v1` calls except claim and receipt take `Authorization: Bearer <deviceKey>`
+All `/v1` calls except claim, receipt and mode report take `Authorization: Bearer <deviceKey>`
 and answer 401 without a valid key. Other errors are `application/problem+json`.
 A request body is at most 256 KB; a larger one is a 413.
 
@@ -45,12 +45,14 @@ A request body is at most 256 KB; a larger one is a 413.
 | `POST /v1/join/devices` | `{code}` → the devices, as for `POST /v1/claim/devices`. 403 for an unknown, used or expired code. Shares the claim limit. |
 | `POST /v1/join` | `{code, deviceName?, replace?, copyFrom?}` → `{deviceId, deviceKey, patientId, role: "member"}`, as `POST /v1/claim` but as a member, and `replace` takes only a member device (403 for an admin device). Uses the code up. Shares the claim limit. |
 | `GET /join` | A plain page for a camera that scanned an invite: open LoopFollow and scan it there. |
-| `GET /v1/me` | The device (settings, APNs state, last push, push health, alarm list state, active alarm, alarms the hub disabled, Live Activity state), the patient (name, Nightscout host, whether Dexcom is set, whether it is followed and has data) and the live stream status. Never returns keys, tokens or passwords. See below. |
+| `GET /v1/me` | The device (settings, APNs state, last push, push health, alarm list state, active alarm, alarms the hub disabled, alarm mode, Live Activity state), the patient (name, Nightscout host, whether Dexcom is set, whether it is followed and has data) and the live stream status. Never returns keys, tokens or passwords. See below. |
 | `PUT /v1/device/apns` | `{token, environment: production\|sandbox, bundleId, teamId, keyId?, key?}`. `key` (the .p8) is kept when left out. Without `keyId`, or without `key` on first registration, the device pushes with the key of another device of the patient registered with a key of its own for the same team and bundle id, an admin device's first (`apnsKeyShared` in `/v1/me`), and follows a new key any such device sends; with no such device it is a 400. A device that sends its own key stops sharing. `token` must be hex, `bundleId` letters, digits, `.` and `-`, `teamId` and `keyId` ten upper-case letters or digits, and `key` a P-256 private key in PKCS #8 (Apple's .p8, with or without its PEM lines); anything else is a 400 and nothing is stored. Registering a push token removes any other device with the same token and bundle id, so a reinstalled app does not leave a second device alarming. |
 | `PUT /v1/device/settings` | Merge of `{badge: bool, liveActivity: bool, alarms: bool, criticalAlerts: bool, unit: mgdl\|mmol, appVersion: string, features: [string]}` (`appVersion` and each feature at most 32 characters, at most 32 features; see Compatibility); any other key, or a value of another type, is a 400. `alarms: true` is a 409 while the device has not reported every feature the hub requires (`receipts`). `alarms: true` is a 409 while the device has no alarm list that parses (upload it with `PUT /v1/device/alarms` first), or no client settings whose `timeZone` the hub knows (upload them with `PUT /v1/device/clientsettings` first), since day and night are the phone's. Answers the merged settings. |
 | `PUT /v1/device/clientsettings` | The LoopFollow settings that change what the hub builds, keyed as LoopFollow stores them (`units`, `predictionToLoad`, `downloadTreatments`, `downloadDays`, `showYesterdayLine` (the BG history then reaches one day further back, for the graph's yesterday overlay), `bgUpdateDelay`, `infoDisplayItems`, `persistentNotification`, and Speak BG's `speakBG`, `speakBGAlways`, `speakLowBG`, `speakProactiveLowBG`, `speakHighBG`, `speakFastDropDelta`, `speakLowBGLimit`, `speakHighBGLimit`, `speakLanguage`), plus the phone's `timeZone` (an IANA zone such as `Europe/Stockholm`), `decimalSeparator` and `timeFormat`. Missing or mistyped keys take LoopFollow's defaults; without a `timeZone` the hub knows, day and night and local times are taken in UTC, which the hub logs once per device that names a zone or has alarms on. |
-| `PUT /v1/device/alarms` | The app's alarm export (`AlarmSettingsExport` JSON) as is: alarms plus the global alarm configuration. Snoozes, Snooze All and Mute travel this way. An alarm of a type or option the hub does not know is skipped and logged; the others keep working. An export that does not parse at all, or that holds more than 200 alarms, is a 400. The hub parses each export once, when it first checks it. |
+| `PUT /v1/device/alarms` | The app's alarm export (`AlarmSettingsExport` JSON) as is: alarms plus the global alarm configuration. Snoozes, Snooze All and Mute travel this way. An alarm of a type or option the hub does not know is skipped and logged; the others keep working. An export that does not parse at all, or that holds more than 200 alarms, is a 400. The hub parses each export once, when it first checks it. The optional alarm mode keys are described under Alarms. |
 | `POST /v1/receipt/{token}` | No body and no device key: the token is the credential. The phone's delivery receipt for an alarm push, `token` being the push's `lfhubReceipt`. 204 when the token is known, unused and less than 30 minutes old, which uses it up; 404 for any other token; 429 (with `Retry-After`) beyond 120 receipts a minute across the hub. See Alarms. |
+| `POST /v1/device/modetoken` | No body. → `{token}`: a new mode token for the calling device, 32 lower-case hex characters (128 random bits), for `PUT /v1/mode/{token}`. The hub keeps only its SHA-256; the token the device had stops working. A device that is taken over (`replace`) or removed loses its token and its mode. |
+| `PUT /v1/mode/{token}` | No device key: the mode token is the credential, and it is never logged. `{modeId: string \| null, reportedAt: ISO-8601}`: the alarm mode an iOS Focus selects on the phone, and when the phone took it. A null, empty or missing `modeId` is Default. → 200 `{modeId, known, effective, reportedAt, receivedAt, since, applied}`: the mode the hub now holds for the device; `known` is false when the device's alarm export has no mode with that id, and `effective` is the mode the hub uses (`modeId` when known, else `default`). A `reportedAt` ahead of the hub's clock is kept as the time the report arrived. `since` is the `reportedAt` of the report that set the held `modeId` (the first report, or one that changed the id); reports of the same id keep it. A report with an older `reportedAt` than the held one is not taken (`applied: false`) and the answer shows the held mode; a new mode token clears the held report time. 404 for a token no device holds; 400 without `reportedAt`, for one that does not parse, or for a `modeId` over 64 characters; 429 (with `Retry-After`) beyond 30 reports a minute per token, and beyond 240 a minute across the hub for tokens no device holds. See Alarms. |
 | `POST /v1/device/alarm/{alarmId}/handled` | The app snoozed or acknowledged the alarm, by any of its snooze paths. See Alarms. |
 | `PUT /v1/device/liveactivity` | `{activityToken?, pushToStartToken?, renewBy?}` as the app knows them. A null field is left as stored; an empty `activityToken` means the activity is gone. `renewBy` (Unix seconds) is taken only together with a new activity token. |
 | `POST /v1/device/testalarm` | `{title?, sound?, delaySeconds?}`. Sends one alarm push to the calling device, outside the alarm engine, so the user can check that an alarm rings through silent mode. With `delaySeconds` (at most 120) it answers 202 at once and sends later, so the phone can be locked first; otherwise 204, or 502 with APNs' answer. 409 without an APNs registration. One a minute per device; 429 (with `Retry-After`) otherwise. |
@@ -82,6 +84,12 @@ A request body is at most 256 KB; a larger one is a 413.
       "lastPushAt": "…", "lastPushStatus": "200" | null,
       "deliveredAt": "2026-10-24T12:00:04Z" | null
     } | null,
+    "mode": {
+      "id": "night" | null, "known": true, "effective": "night",
+      "reportedAt": "2026-10-24T22:00:00.25Z" | null,
+      "receivedAt": "2026-10-24T22:00:01Z" | null,
+      "since": "2026-10-24T22:00:00.25Z" | null
+    },
     ...
   },
   "patient": { "followed": true, "hasData": true, ... },
@@ -105,6 +113,11 @@ A request body is at most 256 KB; a larger one is a 413.
 - `activeAlarm`: the alarm sounding on the device, if any: when it fired, when its
   push was last sent and APNs' answer (null until known), and `deliveredAt`, when
   the phone's first delivery receipt for it arrived (null until then).
+- `mode`: the alarm mode the phone last reported (`id`, null before any report or for
+  none), whether the device's alarm export has it (`known`), the mode the hub uses
+  under Focus (`effective`: `id` when known, else `default`), when the phone took it
+  and when the hub received it (both move with every report), and `since`, the report
+  time of the report that set this `id`. See Alarms.
 - `followed`: the engine follows the patient; `hasData`: the hub has a latest
   reading for it.
 
@@ -133,6 +146,7 @@ sides have reported it:
 | `roles`, `invites` | Admin and member devices, and joining with an invite. |
 | `sourceRevision` | `patient.sourceRevision` in `/v1/me`. |
 | `sharedApnsKey` | A device may register for APNs without a key of its own. |
+| `modes` | Alarm modes driven by iOS Focus: the export's `modeSource`, `modes` and `modeLevels`, the mode token and the mode report. An app on Focus needs it; a hub without it reads only the legacy day/night fields. |
 
 A mismatch always ends with the app alarming by itself: the app confirms a hub only when
 `api` is 1 and the hub reports every feature the app requires, and a hub that refuses
@@ -217,7 +231,7 @@ the device's client settings: at most one alarm per check, in LoopFollow's
 priority order; BG alarms at most once per reading and only on a reading at most
 5 minutes old; snoozes, Snooze All, Mute, and day/night windows in the phone's
 time zone. Checks run once a minute (at the engine's 30-second tick nearest it), and at
-once on new data, on an alarm upload and on `handled`. BG and devicestatus are fetched at least every 270 seconds, so
+once on new data, on an alarm upload, on `handled` and on a change of the phone's alarm mode. BG and devicestatus are fetched at least every 270 seconds, so
 the missed-reading and not-looping alarms, which stay silent without a check in
 the last 6 minutes, keep working when readings stop.
 
@@ -286,6 +300,58 @@ push of an earlier firing, or of a test alarm, uses up its token and records not
   begins: being off does not silence it, and it repeats like any other alarm.
 - With `persistentNotification`, a "Latest BG" notification goes out once per
   new reading when no alarm fired.
+
+**Alarm modes (Focus).** An alarm export may carry three optional keys; an export
+without them is evaluated exactly as above.
+
+- `alarmConfiguration.modeSource`: `"clock"` (the default, also for a missing or
+  unknown value) or `"focus"`.
+- `alarmConfiguration.modes`: the user's modes, `[{id, name, icon?}]`; LoopFollow
+  keeps at most 12 and the hub takes any number. A mode without a string id, or with
+  an id seen before, is left out. The built-in Default mode has the id `default`.
+- `modeLevels` on an alarm: `{<mode id>: "off" | "silent" | "once" | "repeat"}`. A level
+  the hub does not know counts as `repeat`, so a newer level never makes an alarm
+  quieter, and is logged at upload. No key makes an alarm be skipped.
+
+Under Clock, `modes` and `modeLevels` are not read. Under Focus, the mode is the one the
+phone last reported with `PUT /v1/mode/{token}` when the export has it, otherwise
+Default (no report, none, or an id the export does not have). There is no timeout: the
+hub keeps the last reported mode until the phone reports another. For each alarm, its
+level in that mode takes the place of the day/night window and of the play-sound and
+repeat options:
+
+- **off**: the alarm does not fire. It is not snoozed and leaves no marker: it waits,
+  and fires at a later check, after a mode change, if its condition still holds then.
+  It does not hold back lower alarms of its type, as a snoozed alarm does.
+- **silent**: it fires without sound, as with a play-sound option that rules out sound.
+- **once**: it fires with sound that does not repeat.
+- **repeat**: it fires with sound that repeats.
+- A mode the alarm has no level for takes its level in Default, and without that
+  `repeat`: an alarm is never off for want of an entry. A Temporary alarm ignores
+  modes: it is never off, and sounds by its Default level in every mode (`off`, or no
+  Default level, counts as `repeat`). Snoozes, Snooze All and Mute apply as under Clock;
+  a snoozed alarm that is off in the mode does not hold back lower alarms of its type.
+- An alarm without `modeLevels` has the levels its clock options give, as LoopFollow
+  fills them: in Default its day level and, when the export has a mode `night`, in Night
+  its night level. The level for a period is `off` when `activeOption` excludes it,
+  else `silent` when `playSoundOption` excludes it, else `once` when `repeatSoundOption`
+  excludes it, else `repeat`. A Temporary alarm without levels gets the louder of its day
+  and night levels, at least `silent`.
+
+A report that changes the mode moves the alarm revision, so a check that read the earlier
+mode writes and sends nothing, and starts a check at once. For the sounding alarm, under
+Focus the sound follows the level across a mode change, on the condition it fired on
+(a BG alarm's condition is checked again only on the next recent reading, its level at
+once, also while readings are stale):
+
+- off in the new mode: it stops being the current alarm, as when its condition clears,
+  and its system alarm is stopped once it has rung for a minute. It waits as above.
+- fired silent, now once or repeat: it is triggered again, with sound.
+- fired with sound, now silent: its system alarm is stopped at once with a passive stop
+  push carrying its own text, and it stays the current alarm.
+- a change between once and repeat applies from its next firing.
+
+Under Mute the level is recorded as if unmuted, so the end of a mute starts no sound.
 
 Not everything in the app's alarm settings applies to the hub's alarms:
 

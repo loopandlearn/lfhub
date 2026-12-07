@@ -40,11 +40,16 @@ public sealed record AlarmFiring(
 /// The sounding alarm that was stopped this tick, because Snooze All began or
 /// its condition does not hold. LoopFollow silences it and clears pending notifications.
 /// </param>
+/// <param name="QuietedAlarmId">
+/// Under Focus, the current alarm that fired with sound and is silent in the mode now in effect:
+/// its sound stops and it stays the current alarm.
+/// </param>
 public sealed record AlarmEvaluation(
     AlarmFiring? Fire,
     AlarmState State,
     IReadOnlyList<Guid> DisableAlarms,
-    Guid? StoppedAlarmId);
+    Guid? StoppedAlarmId,
+    Guid? QuietedAlarmId = null);
 
 /// <summary>
 /// Facts LoopFollow puts in the notification text that are not part of
@@ -64,21 +69,28 @@ public static class AlarmEvaluator
     /// One alarm-check tick, as AlarmManager.checkAlarms does it. Pure: the
     /// inputs are not modified. <paramref name="timeZone"/> is the phone's and
     /// decides day and night; <paramref name="mmol"/> only affects the text.
+    /// When the configuration follows Focus, <paramref name="modeId"/> (the device's mode, Default
+    /// when null) takes the place of day and night for every alarm that has mode levels.
     /// </summary>
     public static AlarmEvaluation Evaluate(IReadOnlyList<Alarm> alarms, AlarmConfiguration config,
         AlarmData data, AlarmState state, DateTime nowUtc, TimeZoneInfo timeZone, bool mmol,
-        AlarmTextContext? text = null)
+        AlarmTextContext? text = null, string? modeId = null)
     {
         var now = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
         var s = state.Clone();
         Guid? stopped = null;
+        Guid? quieted = null;
         var disable = new List<Guid>();
+        var mode = config.FollowsFocus ? modeId ?? AlarmModes.DefaultId : null;
+        var hasNight = AlarmModes.HasNight(config);
+        AlarmModeLevel? LevelOf(Alarm a) => mode is null ? null : AlarmModes.LevelIn(a, mode, hasNight);
 
         void Stop()
         {
             stopped = s.CurrentAlarmId;
             s.CurrentAlarmId = null;
             s.CurrentAlarmTitleOverride = null;
+            s.CurrentAlarmLevel = null;
         }
 
         if (config.SnoozeUntil is { } snoozeAll && snoozeAll > now)
@@ -92,6 +104,37 @@ public static class AlarmEvaluator
         AlarmType? skipType = null;
         AlarmFiring? fire = null;
 
+        // The checks below pass over a BG-based alarm until the next recent reading.
+        bool WaitsForReading(Alarm a) => a.Type.IsBgBased() &&
+            ((a.Type != AlarmType.MissedReading && !latestIsRecent) ||
+             (s.LastBGAlarmTime is { } handled && latest != null && !(latest.Date > handled)));
+
+        // Under Focus the current alarm's level in the mode now in effect applies at once, on the
+        // condition it fired on, also while its BG-based check waits for a reading.
+        if (mode is not null && s.CurrentAlarmId is { } currentId &&
+            alarms.FirstOrDefault(a => a.Id == currentId) is { } current && WaitsForReading(current) &&
+            LevelOf(current) is { } currentLevel)
+        {
+            var was = s.CurrentAlarmLevel;
+            if (currentLevel == AlarmModeLevel.Off || !current.IsEnabled || current.SnoozedUntil > now)
+            {
+                Stop();
+            }
+            else if (was == AlarmModeLevel.Silent && currentLevel is AlarmModeLevel.Once or AlarmModeLevel.Repeat)
+            {
+                s.CurrentAlarmLevel = currentLevel;
+                fire = Trigger(current, config, data, now, timeZone, mmol, text, s.CurrentAlarmTitleOverride,
+                    isPhaseChange: false, currentLevel);
+                return new AlarmEvaluation(fire, s, disable, stopped);
+            }
+            else
+            {
+                if (currentLevel == AlarmModeLevel.Silent && was is AlarmModeLevel.Once or AlarmModeLevel.Repeat)
+                    quieted = current.Id;
+                s.CurrentAlarmLevel = currentLevel;
+            }
+        }
+
         foreach (var alarm in SortByPriorityThenSpec(alarms))
         {
             var type = alarm.Type;
@@ -104,41 +147,57 @@ public static class AlarmEvaluator
             if (type.IsBgBased() && s.LastBGAlarmTime is { } handled && latest != null && !(latest.Date > handled))
                 continue;
 
-            // A snoozed alarm also silences the lower alarms of its type.
+            // A snoozed alarm also silences the lower alarms of its type, unless it is off in the mode.
             if (alarm.SnoozedUntil is { } until && until > now)
             {
-                skipType = type;
+                if (LevelOf(alarm) != AlarmModeLevel.Off) skipType = type;
                 continue;
             }
 
             string? title = null;
             if (!AlarmConditions.Registered.TryGetValue(type, out var condition)
-                || !ShouldFire(condition, alarm, data, now, config, timeZone, s, out title))
+                || !ShouldFire(condition, alarm, data, now, config, timeZone, LevelOf(alarm), s, out title))
             {
                 if (s.CurrentAlarmId == alarm.Id) Stop();
                 continue;
             }
 
+            var level = LevelOf(alarm);
             if (s.CurrentAlarmId == alarm.Id)
             {
+                // Under Focus the sound follows the level across a mode change: a silent firing
+                // that now has sound is triggered again, and one with sound that is now silent is quieted.
+                var was = s.CurrentAlarmLevel;
+                var sounds = level is AlarmModeLevel.Once or AlarmModeLevel.Repeat;
+                var sounded = was is AlarmModeLevel.Once or AlarmModeLevel.Repeat;
+                if (level is not null && was == AlarmModeLevel.Silent && sounds)
+                {
+                    s.CurrentAlarmTitleOverride = title;
+                    s.CurrentAlarmLevel = level;
+                    fire = Trigger(alarm, config, data, now, timeZone, mmol, text, title, isPhaseChange: false, level);
+                    break;
+                }
+                if (level == AlarmModeLevel.Silent && sounded) quieted = alarm.Id;
+                if (level is not null) s.CurrentAlarmLevel = level;
                 if (title != s.CurrentAlarmTitleOverride)
                 {
                     s.CurrentAlarmTitleOverride = title;
-                    fire = Trigger(alarm, config, data, now, timeZone, mmol, text, title, isPhaseChange: true);
+                    fire = Trigger(alarm, config, data, now, timeZone, mmol, text, title, isPhaseChange: true, level);
                 }
                 break;
             }
 
             s.CurrentAlarmTitleOverride = title;
             s.CurrentAlarmId = alarm.Id;
-            fire = Trigger(alarm, config, data, now, timeZone, mmol, text, title, isPhaseChange: false);
+            s.CurrentAlarmLevel = level;
+            fire = Trigger(alarm, config, data, now, timeZone, mmol, text, title, isPhaseChange: false, level);
 
             if (type.IsBgBased() && latest != null) s.LastBGAlarmTime = latest.Date;
             if (type == AlarmType.Temporary) disable.Add(alarm.Id);
             break;
         }
 
-        return new AlarmEvaluation(fire, s, disable, stopped);
+        return new AlarmEvaluation(fire, s, disable, stopped, quieted);
     }
 
     /// <summary>
@@ -185,14 +244,21 @@ public static class AlarmEvaluator
         }
     }
 
-    /// The per-alarm guards of AlarmCondition.shouldFire, then the type's own logic.
+    /// <summary>
+    /// The per-alarm guards of AlarmCondition.shouldFire, then the type's own logic. Under Focus
+    /// (<paramref name="level"/> set) the alarm's level in the mode replaces the day/night guard:
+    /// off holds the alarm back before its condition is looked at, so it leaves no marker and waits.
+    /// </summary>
     private static bool ShouldFire(IAlarmCondition condition, Alarm alarm, AlarmData data, DateTime now,
-        AlarmConfiguration config, TimeZoneInfo timeZone, AlarmState state, out string? title)
+        AlarmConfiguration config, TimeZoneInfo timeZone, AlarmModeLevel? level, AlarmState state, out string? title)
     {
         title = null;
         if (!alarm.IsEnabled) return false;
         if (alarm.SnoozedUntil is { } until && until > now) return false;
         if (!PassesBGLimits(condition, alarm, data)) return false;
+
+        if (level is { } inMode)
+            return inMode != AlarmModeLevel.Off && condition.Evaluate(alarm, data, now, state, out title);
 
         var local = TimeZoneInfo.ConvertTimeFromUtc(now, timeZone);
         var nowMin = local.Hour * 60 + local.Minute;
@@ -228,8 +294,13 @@ public static class AlarmEvaluator
         };
     }
 
+    /// <param name="level">
+    /// The alarm's level in the mode in effect under Focus; it decides the sound in place of
+    /// playSoundOption and repeatSoundOption. Null decides by those options.
+    /// </param>
     private static AlarmFiring Trigger(Alarm alarm, AlarmConfiguration config, AlarmData data, DateTime now,
-        TimeZoneInfo timeZone, bool mmol, AlarmTextContext? text, string? titleOverride, bool isPhaseChange)
+        TimeZoneInfo timeZone, bool mmol, AlarmTextContext? text, string? titleOverride, bool isPhaseChange,
+        AlarmModeLevel? level = null)
     {
         var playSound = !(config.MuteUntil is { } mute && mute > now);
 
@@ -257,6 +328,12 @@ public static class AlarmEvaluator
             RepeatSoundOption.Day => isDay,
             _ => isNight,
         };
+
+        if (level is { } l)
+        {
+            playSound = !(config.MuteUntil is { } muted && muted > now) && l is AlarmModeLevel.Once or AlarmModeLevel.Repeat;
+            repeat = l == AlarmModeLevel.Repeat;
+        }
 
         string? body = null;
         if (alarm.Type is AlarmType.MissedReading or AlarmType.NotLooping && text?.CgmSensorStateSummary is { } summary)
