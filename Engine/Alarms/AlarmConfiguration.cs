@@ -22,6 +22,13 @@ public sealed class AlarmConfiguration
     public bool IgnoreZeroBG { get; set; } = true;
     public bool AutoSnoozeCGMStart { get; set; }
     public bool EnableVolumeButtonSnooze { get; set; }
+    /// What decides when alarms apply; null (absent from the export) is Clock.
+    public AlarmModeSource? ModeSource { get; set; }
+    /// The user's alarm modes, present once Focus has been chosen.
+    public IReadOnlyList<AlarmMode>? Modes { get; set; }
+
+    /// Alarms follow the mode an iOS Focus selects.
+    public bool FollowsFocus => ModeSource == AlarmModeSource.Focus;
 
     public AlarmConfiguration Clone() => (AlarmConfiguration)MemberwiseClone();
 }

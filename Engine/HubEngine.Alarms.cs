@@ -154,7 +154,10 @@ public sealed partial class HubEngine
             selfDisabled = null;
         }
         if (alarmState.CurrentAlarmId is { } current && IsSilenced(current, alarms, config, now, selfDisabled))
+        {
             alarmState.CurrentAlarmId = null;
+            alarmState.CurrentAlarmLevel = null;
+        }
 
         alarmState.LastBGChecked = state.LastBgCheck;
         alarmState.LastLoopingChecked = state.LastDeviceStatusCheck;
@@ -171,13 +174,24 @@ public sealed partial class HubEngine
             // The evaluator stops a sounding alarm that is off, so one that turned itself off
             // is left out of the check and stays the current alarm.
             var evaluated = selfDisabled is { } sounding ? alarms.Where(a => a.Id != sounding).ToList() : alarms;
+            // Under Focus, the mode the phone last reported, when its export has it, else Default.
+            var mode = config.FollowsFocus ? AlarmModes.Resolve(device.ModeId, config.Modes).Effective : null;
             evaluation = AlarmEvaluator.Evaluate(evaluated, config, data, alarmState, now, settings.TimeZone,
-                settings.Mmol, new AlarmTextContext(state.LatestDirection, cgmState));
+                settings.Mmol, new AlarmTextContext(state.LatestDirection, cgmState), mode);
             alarmState = evaluation.State;
             disable = evaluation.DisableAlarms;
 
             if (evaluation.StoppedAlarmId is { } stopped && active?.AlarmId == stopped)
                 active = active with { ConditionCleared = true };
+
+            // Silent in the mode now in effect: the system alarm stops and the alarm stays current.
+            if (evaluation.QuietedAlarmId is { } quieted && active?.AlarmId == quieted && active.Ring)
+            {
+                _log.LogInformation("Alarm {Alarm} on {Device} quieted: silent in mode {Mode}", quieted, device.Id,
+                    mode);
+                stops.Add((active, AlarmStopReason.RingDone));
+                active = null;
+            }
         }
 
         ActiveAlarm? send = null;
@@ -244,6 +258,7 @@ public sealed partial class HubEngine
             : new AlarmState();
         alarmState.CurrentAlarmId = null;
         alarmState.CurrentAlarmTitleOverride = null;
+        alarmState.CurrentAlarmLevel = null;
         if (!await _store.SaveAlarmEvaluationAsync(device.Id, device.AlarmRev, JsonSerializer.Serialize(alarmState),
                 null, []))
             return;

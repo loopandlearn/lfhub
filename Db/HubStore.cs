@@ -121,6 +121,18 @@ public sealed class HubStore : IHubStore
             expires_at  TIMESTAMPTZ NOT NULL
         );
         """,
+        // The alarm mode a phone reports, and its mode token by SHA-256.
+        """
+        ALTER TABLE lfhub.devices
+            ADD COLUMN mode_id           TEXT,
+            ADD COLUMN mode_reported_at  TIMESTAMPTZ,
+            ADD COLUMN mode_received_at  TIMESTAMPTZ,
+            ADD COLUMN mode_token_hash   TEXT UNIQUE;
+        """,
+        // Since when the device has held its reported mode id.
+        """
+        ALTER TABLE lfhub.devices ADD COLUMN mode_since TIMESTAMPTZ;
+        """,
     ];
 
     /// <summary>The schema version a migrated database is at.</summary>
@@ -414,7 +426,8 @@ public sealed class HubStore : IHubStore
         "apns_key_id, apns_key_sealed, last_badge, last_push_at, last_push_status, last_seen_at, " +
         "la_token, la_push_to_start_token, la_renew_by, la_renewal_failed, la_last_fingerprint, la_last_push_at, " +
         "la_last_push_status, client_settings::text, alarms_json, alarm_state::text, active_alarm::text, " +
-        "hub_disabled_alarms::text, alarm_rev, last_push_ok_at, push_failing_since, last_alarm_push_ok, created_at, role, apns_key_shared";
+        "hub_disabled_alarms::text, alarm_rev, last_push_ok_at, push_failing_since, last_alarm_push_ok, created_at, role, apns_key_shared, " +
+        "mode_id, mode_reported_at, mode_received_at, mode_since";
 
     public async Task<(Guid Id, string Key)> CreateDeviceAsync(Guid patientId, string name, string role)
     {
@@ -451,7 +464,7 @@ public sealed class HubStore : IHubStore
     /// Hands <paramref name="deviceId"/> to a new phone: a new key, so the old one stops working,
     /// and no push or Live Activity registration until the new phone sends its own. Settings,
     /// alarms and alarm state stay. With <paramref name="membersOnly"/> only a member device is
-    /// handed over. Null when the patient has no such device.
+    /// handed over. The old phone's alarm mode and mode token go. Null when the patient has no such device.
     /// </summary>
     public async Task<string?> ReplaceDeviceAsync(Guid patientId, Guid deviceId, string? name, bool membersOnly = false)
     {
@@ -462,7 +475,8 @@ public sealed class HubStore : IHubStore
             "apns_token = NULL, apns_env = NULL, apns_bundle_id = NULL, apns_team_id = NULL, apns_key_id = NULL, " +
             "apns_key_sealed = NULL, apns_key_shared = false, last_badge = NULL, push_token_gone = false, " +
             "push_failing_since = NULL, la_token = NULL, la_push_to_start_token = NULL, la_renew_by = NULL, " +
-            "la_renewal_failed = false, la_last_fingerprint = NULL " +
+            "la_renewal_failed = false, la_last_fingerprint = NULL, " +
+            "mode_id = NULL, mode_reported_at = NULL, mode_received_at = NULL, mode_since = NULL, mode_token_hash = NULL " +
             "WHERE id = @id AND patient_id = @p AND (NOT @m OR role <> 'admin') RETURNING id");
         cmd.Parameters.AddWithValue("m", membersOnly);
         cmd.Parameters.AddWithValue("p", patientId);
@@ -585,7 +599,7 @@ public sealed class HubStore : IHubStore
             UPDATE lfhub.devices SET
                 active_alarm = CASE WHEN active_alarm->>'alarmId' = @a THEN NULL ELSE active_alarm END,
                 alarm_state  = CASE WHEN alarm_state->>'CurrentAlarmId' = @a
-                                    THEN alarm_state || '{"CurrentAlarmId": null, "CurrentAlarmTitleOverride": null}'
+                                    THEN alarm_state - 'CurrentAlarmLevel' || '{"CurrentAlarmId": null, "CurrentAlarmTitleOverride": null}'
                                     ELSE alarm_state END,
                 alarm_rev    = alarm_rev + 1
             WHERE id = @id
@@ -856,6 +870,81 @@ public sealed class HubStore : IHubStore
         return await r.ReadAsync() ? (r.GetGuid(0), r.GetGuid(1), r.GetBoolean(2)) : null;
     }
 
+    // MARK: alarm modes
+
+    /// <summary>
+    /// Keeps <paramref name="tokenHash"/> as the device's mode token, which replaces the one it had.
+    /// The held mode stays; its report time is cleared, so the next report is taken whatever its time.
+    /// </summary>
+    public async Task SetModeTokenAsync(Guid deviceId, string tokenHash)
+    {
+        await using var cmd = _ds.CreateCommand(
+            "UPDATE lfhub.devices SET mode_token_hash = @h, mode_reported_at = NULL WHERE id = @id");
+        cmd.Parameters.AddWithValue("h", tokenHash);
+        cmd.Parameters.AddWithValue("id", deviceId);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    /// <param name="Applied">The report was taken; false for one older than the mode the hub holds.</param>
+    /// <param name="Changed">The report changed the mode id, and moved the alarm revision.</param>
+    /// <param name="Since">The report time of the report that set the held mode id.</param>
+    public sealed record ModeReport(Guid DeviceId, Guid PatientId, string? ModeId, DateTime? ReportedAt,
+        DateTime? ReceivedAt, bool Applied, bool Changed, DateTime? Since);
+
+    /// <summary>Whether a device holds the mode token that hashes to <paramref name="tokenHash"/>.</summary>
+    public async Task<bool> ModeTokenKnownAsync(string tokenHash)
+    {
+        await using var cmd = _ds.CreateCommand("SELECT 1 FROM lfhub.devices WHERE mode_token_hash = @h");
+        cmd.Parameters.AddWithValue("h", tokenHash);
+        return await cmd.ExecuteScalarAsync() is not null;
+    }
+
+    /// <summary>
+    /// Sets the mode of the device whose mode token hashes to <paramref name="tokenHash"/>, unless the
+    /// mode it holds was reported later than <paramref name="reportedAt"/>. A report time ahead of
+    /// <paramref name="receivedAt"/> (a phone clock running ahead) is kept as <paramref name="receivedAt"/>.
+    /// <c>mode_since</c> takes the report time when the mode id changes or none is held. A change of the mode id
+    /// moves the alarm revision, so an evaluation that read the earlier mode does not write its
+    /// state or send anything. Null for a token no device holds.
+    /// </summary>
+    public async Task<ModeReport?> ReportModeAsync(string tokenHash, string? modeId, DateTime reportedAt,
+        DateTime receivedAt)
+    {
+        await using (var cmd = _ds.CreateCommand(
+                         """
+                         UPDATE lfhub.devices d SET
+                             mode_id = @m, mode_reported_at = LEAST(@r, @now), mode_received_at = @now,
+                             mode_since = CASE WHEN o.mode_id IS DISTINCT FROM @m OR o.mode_since IS NULL
+                                               THEN LEAST(@r, @now) ELSE o.mode_since END,
+                             alarm_rev = d.alarm_rev + CASE WHEN o.mode_id IS DISTINCT FROM @m THEN 1 ELSE 0 END
+                         FROM (SELECT id, mode_id, mode_since FROM lfhub.devices WHERE mode_token_hash = @h FOR UPDATE) o
+                         WHERE d.id = o.id AND (d.mode_reported_at IS NULL OR d.mode_reported_at <= LEAST(@r, @now))
+                         RETURNING d.id, d.patient_id, d.mode_id, d.mode_reported_at, d.mode_received_at,
+                                   o.mode_id IS DISTINCT FROM @m, d.mode_since
+                         """))
+        {
+            cmd.Parameters.AddWithValue("h", tokenHash);
+            cmd.Parameters.Add(new NpgsqlParameter("m", NpgsqlDbType.Text) { Value = (object?)modeId ?? DBNull.Value });
+            cmd.Parameters.Add(new NpgsqlParameter("r", NpgsqlDbType.TimestampTz) { Value = reportedAt });
+            cmd.Parameters.Add(new NpgsqlParameter("now", NpgsqlDbType.TimestampTz) { Value = receivedAt });
+            await using var r = await cmd.ExecuteReaderAsync();
+            if (await r.ReadAsync())
+                return new ModeReport(r.GetGuid(0), r.GetGuid(1), r.IsDBNull(2) ? null : r.GetString(2),
+                    r.GetDateTime(3), r.GetDateTime(4), true, r.GetBoolean(5), r.GetDateTime(6));
+        }
+
+        await using var held = _ds.CreateCommand(
+            "SELECT id, patient_id, mode_id, mode_reported_at, mode_received_at, mode_since FROM lfhub.devices " +
+            "WHERE mode_token_hash = @h");
+        held.Parameters.AddWithValue("h", tokenHash);
+        await using var h = await held.ExecuteReaderAsync();
+        return await h.ReadAsync()
+            ? new ModeReport(h.GetGuid(0), h.GetGuid(1), h.IsDBNull(2) ? null : h.GetString(2),
+                h.IsDBNull(3) ? null : h.GetDateTime(3), h.IsDBNull(4) ? null : h.GetDateTime(4), false, false,
+                h.IsDBNull(5) ? null : h.GetDateTime(5))
+            : null;
+    }
+
     /// A time as the JSON of <see cref="ActiveAlarm"/> holds it, without the quotes.
     private static string JsonStamp(DateTime at) => JsonSerializer.Serialize(at, JsonOpts).Trim('"');
 
@@ -999,6 +1088,10 @@ public sealed class HubStore : IHubStore
             CreatedAt = r.GetDateTime(30),
             Role = r.GetString(31),
             ApnsKeyShared = r.GetBoolean(32),
+            ModeId = r.IsDBNull(33) ? null : r.GetString(33),
+            ModeReportedAt = r.IsDBNull(34) ? null : r.GetDateTime(34),
+            ModeReceivedAt = r.IsDBNull(35) ? null : r.GetDateTime(35),
+            ModeSince = r.IsDBNull(36) ? null : r.GetDateTime(36),
         };
     }
 }

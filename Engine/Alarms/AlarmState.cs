@@ -15,6 +15,12 @@ public sealed class AlarmState
     /// The alarm that is sounding, until snoozed or until it stops meeting its condition.
     public Guid? CurrentAlarmId { get; set; }
     public string? CurrentAlarmTitleOverride { get; set; }
+    /// <summary>
+    /// Under Focus, the level the current alarm was last triggered with (muted or not), so a mode
+    /// change can make it sound or quiet it; null for an alarm whose level modes do not decide.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AlarmModeLevel? CurrentAlarmLevel { get; set; }
     /// Date of the reading a BG-based alarm last fired on.
     public DateTime? LastBGAlarmTime { get; set; }
 
