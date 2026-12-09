@@ -59,11 +59,14 @@ internal sealed partial class DeviceStatusState
     /// <summary>
     /// DeviceStatusSummary.loopRecordQuery: the newest document from the last day with
     /// `loop` or `openaps` data. Other uploaders, such as Nightscout Pro's LibreLinkUp
-    /// connector, add documents without loop data between the loop's own.
+    /// connector, add documents without loop data between the loop's own. A document dated
+    /// more than <see cref="PatientState.FutureToleranceSeconds"/> ahead comes from a clock
+    /// running ahead and is left out, so it cannot stay the newest document.
     /// </summary>
     public static Dictionary<string, string> LoopRecordQuery(DateTime now) => new()
     {
         ["find[created_at][$gte]"] = now.AddDays(-1).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture),
+        ["find[created_at][$lte]"] = now.AddSeconds(PatientState.FutureToleranceSeconds).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture),
         ["find[$or][0][loop][$exists]"] = "true",
         ["find[$or][1][openaps][$exists]"] = "true",
         ["count"] = "1",
