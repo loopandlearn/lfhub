@@ -63,13 +63,15 @@ public static class AlarmEvaluator
     /// <summary>
     /// One alarm-check tick, as AlarmManager.checkAlarms does it. Pure: the
     /// inputs are not modified. <paramref name="timeZone"/> is the phone's and
-    /// decides day and night; <paramref name="mmol"/> only affects the text.
+    /// decides day and night; <paramref name="mmol"/> is the unit the BG thresholds are
+    /// compared in and the text is written in.
     /// </summary>
     public static AlarmEvaluation Evaluate(IReadOnlyList<Alarm> alarms, AlarmConfiguration config,
         AlarmData data, AlarmState state, DateTime nowUtc, TimeZoneInfo timeZone, bool mmol,
         AlarmTextContext? text = null)
     {
         var now = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+        data = data with { Mmol = mmol };
         var s = state.Clone();
         Guid? stopped = null;
         var disable = new List<Guid>();
@@ -194,10 +196,7 @@ public static class AlarmEvaluator
         if (alarm.SnoozedUntil is { } until && until > now) return false;
         if (!PassesBGLimits(condition, alarm, data)) return false;
 
-        var local = TimeZoneInfo.ConvertTimeFromUtc(now, timeZone);
-        var nowMin = local.Hour * 60 + local.Minute;
-        // This guard does not handle a night that starts before the day (AlarmCondition.swift:77); trigger() does.
-        var isNight = nowMin < config.DayStart.MinutesSinceMidnight || nowMin >= config.NightStart.MinutesSinceMidnight;
+        var isNight = config.IsNight(TimeZoneInfo.ConvertTimeFromUtc(now, timeZone).TimeOfDay);
         if (alarm.ActiveOption == ActiveOption.Day && isNight) return false;
         if (alarm.ActiveOption == ActiveOption.Night && !isNight) return false;
 
@@ -212,14 +211,15 @@ public static class AlarmEvaluator
     {
         var reading = data.BgReadings.Count > 0 ? data.BgReadings[^1].Sgv : 0;
         var haveBG = reading > 0;
-        double bg = reading;
+        var bg = data.ToDisplayPrecision(reading);
 
         if (alarm.Type.IsBgBased() && !haveBG) return false;
         if (condition.ChecksOwnBGLimits) return true;
         if (alarm.BelowBG == null && alarm.AboveBG == null) return true;
         if (!haveBG) return false;
 
-        return (alarm.BelowBG, alarm.AboveBG) switch
+        double? Normalize(double? v) => v is { } x ? data.ToDisplayPrecision(x) : null;
+        return (Normalize(alarm.BelowBG), Normalize(alarm.AboveBG)) switch
         {
             ({ } lo, { } hi) => lo < hi ? bg <= lo || bg >= hi : hi <= bg && bg <= lo,
             ({ } lo, null) => bg <= lo,
@@ -233,12 +233,7 @@ public static class AlarmEvaluator
     {
         var playSound = !(config.MuteUntil is { } mute && mute > now);
 
-        var local = TimeZoneInfo.ConvertTimeFromUtc(now, timeZone).TimeOfDay;
-        var dayStart = new TimeSpan(config.DayStart.Hour, config.DayStart.Minute, 0);
-        var nightStart = new TimeSpan(config.NightStart.Hour, config.NightStart.Minute, 0);
-        var isNight = nightStart >= dayStart
-            ? local >= nightStart || local < dayStart
-            : local >= nightStart && local < dayStart;
+        var isNight = config.IsNight(TimeZoneInfo.ConvertTimeFromUtc(now, timeZone).TimeOfDay);
         var isDay = !isNight;
 
         switch (alarm.PlaySoundOption)

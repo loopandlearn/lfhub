@@ -40,4 +40,23 @@ public sealed record AlarmData
     public required IReadOnlyList<BatterySample> BatteryHistory { get; init; }
     public required IReadOnlyList<CarbSample> RecentCarbs { get; init; }
     public double? DbSizePercentage { get; init; }
+    /// The unit the BG alarms compare in: true for mmol/L, false for mg/dL.
+    public bool Mmol { get; init; }
+
+    /// Rounds a mg/dL value to the precision shown in the alarm's unit, so a
+    /// threshold and a reading that display the same compare equal.
+    public double ToDisplayPrecision(double mgdl) => GlucoseConversion.ToDisplayPrecision(mgdl, Mmol);
+}
+
+/// GlucoseConversion.swift.
+public static class GlucoseConversion
+{
+    public const double MmolToMgdl = 18.01559;
+    public const double MgdlToMmol = 1.0 / MmolToMgdl;
+
+    /// Rounds a mg/dL value to the precision it is shown at: whole mg/dL, or one-decimal mmol/L.
+    /// Lines picked in mmol/L are stored as fractional mg/dL, so both units need rounding.
+    public static double ToDisplayPrecision(double mgdl, bool mmol) => mmol
+        ? Math.Round(mgdl * MgdlToMmol * 10, MidpointRounding.AwayFromZero) / 10
+        : Math.Round(mgdl, MidpointRounding.AwayFromZero);
 }

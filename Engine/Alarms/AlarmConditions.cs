@@ -81,7 +81,8 @@ internal sealed class LowBGCondition : IAlarmCondition
         if (alarm.BelowBG is not { } below) return false;
         if (data.BgReadings.Count == 0 || data.BgReadings[^1].Sgv <= 0) return false;
         var latest = data.BgReadings[^1];
-        bool IsLow(GlucoseValue g) => g.Sgv > 0 && g.Sgv <= below;
+        var lowLimit = data.ToDisplayPrecision(below);
+        bool IsLow(GlucoseValue g) => g.Sgv > 0 && data.ToDisplayPrecision(g.Sgv) <= lowLimit;
 
         var predictive = false;
         if (alarm.PredictiveMinutes is > 0 and var minutes && data.PredictionData.Count > 0)
@@ -115,7 +116,8 @@ internal sealed class HighBGCondition : IAlarmCondition
     {
         title = null;
         if (alarm.AboveBG is not { } high) return false;
-        bool IsHigh(GlucoseValue g) => g.Sgv > 0 && g.Sgv >= high;
+        var highLimit = data.ToDisplayPrecision(high);
+        bool IsHigh(GlucoseValue g) => g.Sgv > 0 && data.ToDisplayPrecision(g.Sgv) >= highLimit;
 
         var persistentOk = true;
         if (alarm.PersistentMinutes is > 0 and var pm)
@@ -145,9 +147,12 @@ internal sealed class FastDropCondition : IAlarmCondition
         title = null;
         if (alarm.Delta is not (> 0 and var drop) || alarm.MonitoringWindow is not (> 0 and var n)
             || data.BgReadings.Count < n + 1) return false;
+        // Each drop and the threshold are compared at display precision, so a drop that
+        // displays as the picked rate counts (0.6 mmol/L is stored as 10.81 mg/dL).
+        var dropLimit = data.ToDisplayPrecision(drop);
         var r = data.BgReadings.TakeLast(n + 1).ToList();
         for (var i = 1; i <= n; i++)
-            if (r[i - 1].Sgv - r[i].Sgv < drop) return false;
+            if (data.ToDisplayPrecision(r[i - 1].Sgv - r[i].Sgv) < dropLimit) return false;
         return true;
     }
 }
@@ -162,9 +167,10 @@ internal sealed class FastRiseCondition : IAlarmCondition
         title = null;
         if (alarm.Delta is not (> 0 and var rise) || alarm.MonitoringWindow is not (> 0 and var n)
             || data.BgReadings.Count < n + 1) return false;
+        var riseLimit = data.ToDisplayPrecision(rise);
         var r = data.BgReadings.TakeLast(n + 1).ToList();
         for (var i = 1; i <= n; i++)
-            if (r[i].Sgv - r[i - 1].Sgv < rise) return false;
+            if (data.ToDisplayPrecision(r[i].Sgv - r[i - 1].Sgv) < riseLimit) return false;
         return true;
     }
 }

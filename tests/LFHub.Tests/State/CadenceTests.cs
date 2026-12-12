@@ -102,13 +102,25 @@ public sealed class CadenceTests : IDisposable
     [Fact]
     public async Task TreatmentsAndProfileOnTheirOwnCadence()
     {
+        // Without a live socket treatments come every 2 minutes, as TreatmentsTask.swift fetches them.
+        await At(0);
+        await At(90);
+        Assert.Equal(1, TreatmentFetches());
+        await At(120);
+        Assert.Equal(2, TreatmentFetches());
+        Assert.Equal(1, _ns.Count("/api/v1/profiles.json"));
+        await At(1800);
+        Assert.Equal(2, _ns.Count("/api/v1/profiles.json"));
+    }
+
+    [Fact]
+    public async Task Treatments_EveryTenMinutesWhileTheSocketIsLive()
+    {
+        _state.SocketLive = true;
         await At(0);
         await At(570);
         Assert.Equal(1, TreatmentFetches());
         await At(600);
         Assert.Equal(2, TreatmentFetches());
-        Assert.Equal(1, _ns.Count("/api/v1/profiles.json"));
-        await At(1800);
-        Assert.Equal(2, _ns.Count("/api/v1/profiles.json"));
     }
 }

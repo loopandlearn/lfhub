@@ -311,22 +311,27 @@ public sealed partial class HubEngine
 
     /// <summary>
     /// The speak condition a reading meets, in SpeakBG.evaluateSpeakConditions' order, or null.
-    /// The limits are truncated to whole mg/dL as Swift's Int() does; the first forecast value
-    /// is compared with the low limit as is.
+    /// Readings, limits and the drop are compared at the display precision of the unit,
+    /// as the BG alarms compare them.
     /// </summary>
     internal static string? SpeakReason(ClientSettings settings, int current, int previous,
         IReadOnlyList<GlucoseValue> forecast)
     {
-        var low = (int)settings.SpeakLowLimit;
-        var high = (int)settings.SpeakHighLimit;
+        double Normalize(double mgdl) => GlucoseConversion.ToDisplayPrecision(mgdl, settings.Mmol);
+        var lowLimit = Normalize(settings.SpeakLowLimit);
+        var highLimit = Normalize(settings.SpeakHighLimit);
+        var fastDropLimit = Normalize(settings.SpeakFastDropDelta);
+        bool AtOrBelowLow(int mgdl) => Normalize(mgdl) <= lowLimit;
+        bool AtOrAboveHigh(int mgdl) => Normalize(mgdl) >= highLimit;
+
         if (settings.SpeakAlways) return "Always";
-        if (settings.SpeakLow && (current <= low || previous <= low)) return "Low";
+        if (settings.SpeakLow && (AtOrBelowLow(current) || AtOrBelowLow(previous))) return "Low";
         if (settings.SpeakProactiveLow &&
-            ((forecast.Count > 0 && forecast[0].Sgv <= settings.SpeakLowLimit) ||
-             current <= low || previous <= low ||
-             (current <= high && previous - current >= (int)settings.SpeakFastDropDelta)))
+            ((forecast.Count > 0 && AtOrBelowLow(forecast[0].Sgv)) ||
+             AtOrBelowLow(current) || AtOrBelowLow(previous) ||
+             (Normalize(current) <= highLimit && Normalize(previous - current) >= fastDropLimit)))
             return "Proactive Low";
-        if (settings.SpeakHigh && (current >= high || previous >= high)) return "High";
+        if (settings.SpeakHigh && (AtOrAboveHigh(current) || AtOrAboveHigh(previous))) return "High";
         return null;
     }
 
