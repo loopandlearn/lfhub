@@ -317,7 +317,7 @@ public sealed class PatientState : IDisposable
             return;
         }
 
-        var dexReadings = data.Select(r => new Reading(r.Sgv, r.Date, r.Direction)).ToList();
+        var dexReadings = data.Select(r => new Reading(r.Sgv, r.Date, r.Direction, Reading.Dexcom)).ToList();
         var current = NotFuture(dexReadings, now);
         LogFuture(dexReadings.Count, current, dexReadings);
         var deduped = Dedup(current);
@@ -382,6 +382,7 @@ public sealed class PatientState : IDisposable
             ["date"] = (long)(r.Date * 1000),
             ["direction"] = r.Direction,
             ["type"] = "sgv",
+            ["source"] = r.Source,
         }).ToArray()));
         lock (_lock)
         {
@@ -756,7 +757,12 @@ public sealed class PatientState : IDisposable
             all[0].TimeZone);
     }
 
-    internal sealed record Reading(int Sgv, double Date, string? Direction);
+    /// <summary>A BG reading; <see cref="Source"/> is where it was fetched, "dexcom" or "nightscout".</summary>
+    internal sealed record Reading(int Sgv, double Date, string? Direction, string Source)
+    {
+        public const string Dexcom = "dexcom";
+        public const string Nightscout = "nightscout";
+    }
 
     /// <summary>
     /// One entries.json response as ShareGlucoseData decodes it, dates in seconds rounded
@@ -786,7 +792,7 @@ public sealed class PatientState : IDisposable
                 direction = d;
             }
             var seconds = Math.Round(dv.GetValue<double>() / 1000, MidpointRounding.ToEven);
-            readings.Add(new Reading(Swift.RoundToInt(sgv), seconds, direction));
+            readings.Add(new Reading(Swift.RoundToInt(sgv), seconds, direction, Reading.Nightscout));
         }
         return readings;
     }

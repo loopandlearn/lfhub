@@ -344,7 +344,8 @@ every device, and long-polls for the next version while it is open.
 `GET /v1/patient/bundle` answers `{version, generatedAt, parts: {entries,
 profile, devicestatus, treatments, sage, cage, iage, dbsize: {fetchedAt,
 data}}}`, each part the raw response LoopFollow would fetch itself (entries is
-the merged Dexcom/Nightscout BG in entries.json shape; a part appears once it
+the merged Dexcom/Nightscout BG in entries.json shape, each reading with a
+`source` of `dexcom` or `nightscout`; a part appears once it
 has been fetched). `?since=<version>` answers 304 while unchanged; adding
 `&wait=<s>` (at most 30) holds the request until the bundle changes. 503 until
 the patient is followed.

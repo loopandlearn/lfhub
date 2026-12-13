@@ -82,6 +82,9 @@ public class DexcomShareTests
         Assert.Null(alarm.LastLoopTime);
         Assert.Null(alarm.Iob);
         Assert.Equal(clock.Now.AddSeconds(-60), state.LatestReading?.At);
+        var entries = state.Bundle()["parts"]!["entries"]!["data"]!.AsArray();
+        Assert.NotEmpty(entries);
+        Assert.All(entries, e => Assert.Equal("dexcom", e!["source"]!.GetValue<string>()));
     }
 
     [Fact]
@@ -233,6 +236,9 @@ public class DexcomShareTests
         Assert.Equal(1, ns.DeviceStatusPolls());
         Assert.Equal(1, ns.Count("/api/v1/profiles.json"));
         Assert.Equal(Unix(clock.Now) - 120, state.BuildSnapshot(ClientSettings.Default, clock.Now)?["updatedAt"]?.GetValue<double>());
+        var entries = state.Bundle()["parts"]!["entries"]!["data"]!.AsArray();
+        Assert.NotEmpty(entries);
+        Assert.All(entries, e => Assert.Equal("nightscout", e!["source"]!.GetValue<string>()));
     }
 
     [Fact]
@@ -250,6 +256,9 @@ public class DexcomShareTests
         Assert.True(dates.Count > 24);
         Assert.All(dates.Take(24), d => Assert.True(d >= oldestDex - 0.01));
         Assert.All(dates.Skip(24), d => Assert.True(d < oldestDex));
+        var sources = entries.Select(e => e!["source"]!.GetValue<string>()).ToList();
+        Assert.All(sources.Take(24), s => Assert.Equal("dexcom", s));
+        Assert.All(sources.Skip(24), s => Assert.Equal("nightscout", s));
     }
 
     [Fact]

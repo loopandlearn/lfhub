@@ -9,7 +9,7 @@ public class FutureTimeTests
     private static readonly DateTime Now = new(2026, 10, 25, 12, 0, 0, DateTimeKind.Utc);
     private static readonly double NowUnix = (Now - DateTime.UnixEpoch).TotalSeconds;
 
-    private static PatientState.Reading R(int sgv, double date) => new(sgv, date, "Flat");
+    private static PatientState.Reading R(int sgv, double date) => new(sgv, date, "Flat", PatientState.Reading.Nightscout);
 
     [Fact]
     public void ReadingsAheadOfTheTolerance_AreDropped()

@@ -5,7 +5,7 @@ namespace LFHub.Tests.State;
 /// Readings uploaded twice, by Trio and a Dexcom bridge about 10 s apart, count once.
 public class DedupTests
 {
-    private static PatientState.Reading R(int sgv, double date) => new(sgv, date, "Flat");
+    private static PatientState.Reading R(int sgv, double date) => new(sgv, date, "Flat", PatientState.Reading.Nightscout);
 
     [Fact]
     public void SecondUploadersCopy_IsDroppedAndTheEarliestKept()
