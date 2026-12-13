@@ -129,9 +129,9 @@ public static partial class HubApi
             var code = problems.Count == 0 ? 200 : 503;
             var status = problems.Count == 0 ? "ok" : "fail";
             return detailed
-                ? Results.Json(new { status, problems, standby = engine.StandingBy, streams = streams.Count, connected = healthy, fresh },
-                    statusCode: code)
-                : Results.Json(new { status }, statusCode: code);
+                ? Results.Json(new StatusDetailsResponse(status, problems, engine.StandingBy, streams.Count, healthy, fresh),
+                    HubJsonContext.Default.StatusDetailsResponse, statusCode: code)
+                : Results.Json(new StatusResponse(status), HubJsonContext.Default.StatusResponse, statusCode: code);
         });
 
         var v1 = app.MapGroup("/v1");
@@ -183,7 +183,7 @@ public static partial class HubApi
             var expiresAt = time.GetUtcNow().UtcDateTime + InviteLifetime;
             await store.CreateInviteAsync(device.PatientId, device.Id, code, expiresAt);
             log.LogInformation("Invite created by {Device}, valid until {Expires:u}", device.Id, expiresAt);
-            return Results.Ok(new { code, expiresAt });
+            return Results.Ok(new InviteResponse(code, expiresAt));
         });
 
         // The devices a phone joining with an invite can take over (members only) or copy.
@@ -286,16 +286,8 @@ public static partial class HubApi
                 log.LogInformation("Alarm mode report from {Device} not taken: older than the mode the hub holds",
                     report.DeviceId);
             }
-            return Results.Ok(new
-            {
-                modeId = report.ModeId,
-                known,
-                effective,
-                reportedAt = report.ReportedAt,
-                receivedAt = report.ReceivedAt,
-                since = report.Since,
-                applied = report.Applied,
-            });
+            return Results.Ok(new ModeReportResponse(report.ModeId, known, effective, report.ReportedAt, report.ReceivedAt,
+                report.Since, report.Applied));
         });
 
         v1.MapGet("/me", async (HttpContext ctx, HubStore store, HubEngine engine) =>
@@ -306,66 +298,49 @@ public static partial class HubApi
             var export = engine.AlarmExport(device);
             var alarmCount = export?.Alarms.Count;
             var (modeKnown, modeEffective) = AlarmModes.Resolve(device.ModeId, export?.Config.Modes);
-            return Results.Ok(new
-            {
-                hub = new { version = HubInfo.Version, api = HubInfo.Api, features = HubInfo.Features, channel = HubInfo.Channel },
-                device = new
-                {
-                    id = device.Id,
-                    name = device.Name,
-                    role = device.Role,
-                    settings = device.Settings,
-                    apnsConfigured = device.Apns is not null,
-                    apnsKeyShared = device.ApnsKeyShared,
-                    apnsEnvironment = device.Apns?.Environment,
-                    lastPushAt = device.LastPushAt,
-                    lastPushStatus = device.LastPushStatus,
-                    lastPushOkAt = device.LastPushOkAt,
-                    pushFailingSince = device.PushFailingSince,
-                    alarmsReceived = alarmCount is not null,
-                    alarmCount = alarmCount ?? 0,
-                    lastAlarmPushOk = device.LastAlarmPushOk,
-                    disabledAlarmIds = device.HubDisabledAlarms,
-                    activeAlarm = device.ActiveAlarm is { } act
-                        ? new { alarmId = act.AlarmId, title = act.Title, firedAt = act.FiredAt, lastPushAt = act.LastPushAt, lastPushStatus = act.LastPushStatus, deliveredAt = act.DeliveredAt }
+            return Results.Ok(new MeResponse(
+                new MeHub(HubInfo.Version, HubInfo.Api, HubInfo.Features, HubInfo.Channel),
+                new MeDevice(
+                    device.Id,
+                    device.Name,
+                    device.Role,
+                    device.Settings,
+                    ApnsConfigured: device.Apns is not null,
+                    device.ApnsKeyShared,
+                    ApnsEnvironment: device.Apns?.Environment,
+                    device.LastPushAt,
+                    device.LastPushStatus,
+                    device.LastPushOkAt,
+                    device.PushFailingSince,
+                    AlarmsReceived: alarmCount is not null,
+                    AlarmCount: alarmCount ?? 0,
+                    device.LastAlarmPushOk,
+                    DisabledAlarmIds: device.HubDisabledAlarms,
+                    ActiveAlarm: device.ActiveAlarm is { } act
+                        ? new MeActiveAlarm(act.AlarmId, act.Title, act.FiredAt, act.LastPushAt, act.LastPushStatus, act.DeliveredAt)
                         : null,
-                    mode = new
-                    {
-                        id = device.ModeId,
-                        known = modeKnown,
-                        effective = modeEffective,
-                        reportedAt = device.ModeReportedAt,
-                        receivedAt = device.ModeReceivedAt,
-                        since = device.ModeSince,
-                    },
-                    liveActivity = new
-                    {
-                        registered = device.LiveActivity.Token is not null,
-                        pushToStartRegistered = device.LiveActivity.PushToStartToken is not null,
-                        renewBy = device.LiveActivity.RenewBy,
-                        renewalFailed = device.LiveActivity.RenewalFailed,
-                        lastPushAt = device.LiveActivity.LastPushAt,
-                        lastPushStatus = device.LiveActivity.LastPushStatus,
-                    },
-                },
-                patient = new
-                {
-                    id = patient!.Id,
-                    name = patient.Name,
-                    nightscoutHost = patient.NightscoutUrl is { } u ? new Uri(u).Host : null,
-                    dexcom = patient.Dexcom is not null,
-                    followed = live is not null,
-                    hasData = live?.LastReadingAt is not null,
-                    sourceRevision = patient.SourceRevision,
-                },
-                live = new
-                {
-                    connected = live?.Connected ?? false,
-                    lastReadingAt = live?.LastReadingAt,
-                    staleAfterSeconds = (int)HubEngine.StaleAfter.TotalSeconds,
-                },
-                serverTime = DateTime.UtcNow,
-            });
+                    new MeMode(device.ModeId, modeKnown, modeEffective, device.ModeReportedAt, device.ModeReceivedAt,
+                        device.ModeSince),
+                    new MeLiveActivity(
+                        Registered: device.LiveActivity.Token is not null,
+                        PushToStartRegistered: device.LiveActivity.PushToStartToken is not null,
+                        device.LiveActivity.RenewBy,
+                        device.LiveActivity.RenewalFailed,
+                        device.LiveActivity.LastPushAt,
+                        device.LiveActivity.LastPushStatus)),
+                new MePatient(
+                    patient!.Id,
+                    patient.Name,
+                    NightscoutHost: patient.NightscoutUrl is { } u ? new Uri(u).Host : null,
+                    Dexcom: patient.Dexcom is not null,
+                    Followed: live is not null,
+                    HasData: live?.LastReadingAt is not null,
+                    patient.SourceRevision),
+                new MeLive(
+                    Connected: live?.Connected ?? false,
+                    live?.LastReadingAt,
+                    StaleAfterSeconds: (int)HubEngine.StaleAfter.TotalSeconds),
+                ServerTime: DateTime.UtcNow));
         });
 
         v1.MapPut("/device/apns", async (ApnsRequest req, HttpContext ctx, HubStore store, HubEngine engine) =>
@@ -513,7 +488,7 @@ public static partial class HubApi
             var token = AlarmReceipts.NewToken();
             await store.SetModeTokenAsync(device.Id, AlarmReceipts.Hash(token));
             log.LogInformation("Mode token issued to {Device}", device.Id);
-            return Results.Ok(new { token });
+            return Results.Ok(new ModeTokenResponse(token));
         });
 
         // The app snoozed or acknowledged the alarm (any of its snooze paths).
@@ -625,21 +600,8 @@ public static partial class HubApi
         {
             if (await Authenticate(ctx, store) is not { } device) return Results.Unauthorized();
             var devices = await store.DevicesForPatientAsync(device.PatientId);
-            return Results.Ok(new
-            {
-                devices = devices.Select(d => new
-                {
-                    id = d.Id,
-                    name = d.Name,
-                    createdAt = d.CreatedAt,
-                    lastSeenAt = d.LastSeenAt,
-                    appVersion = d.AppVersion,
-                    lastPushOkAt = d.LastPushOkAt,
-                    pushFailingSince = d.PushFailingSince,
-                    role = d.Role,
-                    current = d.Id == device.Id,
-                }),
-            });
+            return Results.Ok(new DeviceListResponse(devices.Select(d => new DeviceListEntry(d.Id, d.Name, d.CreatedAt,
+                d.LastSeenAt, d.AppVersion, d.LastPushOkAt, d.PushFailingSince, d.Role, Current: d.Id == device.Id))));
         });
 
         v1.MapDelete("/devices/{deviceId:guid}", async (Guid deviceId, HttpContext ctx, HubStore store,
@@ -696,14 +658,8 @@ public static partial class HubApi
             if (await Authenticate(ctx, store) is not { } device) return Results.Unauthorized();
             var patient = await store.GetPatientAsync(device.PatientId);
             log.LogInformation("Sources for patient {Patient} read by {Device}", device.PatientId, device.Id);
-            return Results.Ok(new
-            {
-                nightscoutUrl = patient?.NightscoutUrl,
-                token = patient?.NightscoutToken,
-                dexcom = patient?.Dexcom is { } d
-                    ? new { username = d.Username, password = d.Password, server = d.Server }
-                    : null,
-            });
+            return Results.Ok(new SourceResponse(patient?.NightscoutUrl, patient?.NightscoutToken,
+                patient?.Dexcom is { } d ? new SourceDexcom(d.Username, d.Password, d.Server) : null));
         });
 
         v1.MapPut("/patient/source", async (SourceRequest req, HttpContext ctx, HubStore store, HubEngine engine,
@@ -749,19 +705,8 @@ public static partial class HubApi
     private static string InviteCode() =>
         Convert.ToBase64String(RandomNumberGenerator.GetBytes(20)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    private static object JoinableDevices(IEnumerable<Device> devices, string? patientName) => new
-    {
-        patientName,
-        devices = devices.Select(d => new
-        {
-            id = d.Id,
-            name = d.Name,
-            role = d.Role,
-            createdAt = d.CreatedAt,
-            lastSeenAt = d.LastSeenAt,
-            appVersion = d.AppVersion,
-        }),
-    };
+    private static JoinableDevicesResponse JoinableDevices(IEnumerable<Device> devices, string? patientName) =>
+        new(patientName, devices.Select(d => new JoinableDevice(d.Id, d.Name, d.Role, d.CreatedAt, d.LastSeenAt, d.AppVersion)));
 
     /// Adds a device to the patient with <paramref name="role"/>: new, a copy of
     /// <paramref name="copyFrom"/>, or in <paramref name="replace"/>'s place, which a member

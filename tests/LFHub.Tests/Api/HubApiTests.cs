@@ -43,6 +43,7 @@ public sealed class HubApiTests(PostgresFixture db) : IClassFixture<PostgresFixt
         var store = db.Store;
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
+        builder.Services.AddHubJson();
         builder.Services.AddSingleton<TimeProvider>(_time);
         builder.Services.AddSingleton(store);
         builder.Services.AddSingleton<IHubStore>(store);

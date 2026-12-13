@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using LFHub.Api;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -728,8 +729,6 @@ public sealed class HubStore : IHubStore
 
     // MARK: client settings and alarms
 
-    private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
-
     public async Task SetClientSettingsAsync(Guid deviceId, JsonObject settings)
     {
         await using var cmd = _ds.CreateCommand("UPDATE lfhub.devices SET client_settings = @s WHERE id = @id");
@@ -784,7 +783,7 @@ public sealed class HubStore : IHubStore
         cmd.Parameters.Add(new NpgsqlParameter("st", NpgsqlDbType.Jsonb) { Value = stateJson });
         cmd.Parameters.Add(new NpgsqlParameter("act", NpgsqlDbType.Jsonb)
         {
-            Value = active is null ? DBNull.Value : JsonSerializer.Serialize(active, JsonOpts),
+            Value = active is null ? DBNull.Value : JsonSerializer.Serialize(active, HubJsonContext.Default.ActiveAlarm),
         });
         cmd.Parameters.Add(new NpgsqlParameter("dis", NpgsqlDbType.Array | NpgsqlDbType.Text)
         {
@@ -809,7 +808,7 @@ public sealed class HubStore : IHubStore
                 active_alarm = active_alarm || jsonb_build_object('lastPushAt', @at, 'lastPushStatus', @s)
             WHERE id = @id AND active_alarm->>'alarmId' = @a AND active_alarm->>'firedAt' = @f
             """);
-        cmd.Parameters.Add(new NpgsqlParameter("at", NpgsqlDbType.Jsonb) { Value = JsonSerializer.Serialize(at, JsonOpts) });
+        cmd.Parameters.Add(new NpgsqlParameter("at", NpgsqlDbType.Jsonb) { Value = JsonSerializer.Serialize(at, HubJsonContext.Default.DateTime) });
         cmd.Parameters.AddWithValue("s", status);
         cmd.Parameters.AddWithValue("id", deviceId);
         cmd.Parameters.AddWithValue("a", alarmId.ToString());
@@ -865,7 +864,7 @@ public sealed class HubStore : IHubStore
             """);
         cmd.Parameters.AddWithValue("h", tokenHash);
         cmd.Parameters.Add(new NpgsqlParameter("now", NpgsqlDbType.TimestampTz) { Value = at });
-        cmd.Parameters.Add(new NpgsqlParameter("at", NpgsqlDbType.Jsonb) { Value = JsonSerializer.Serialize(at, JsonOpts) });
+        cmd.Parameters.Add(new NpgsqlParameter("at", NpgsqlDbType.Jsonb) { Value = JsonSerializer.Serialize(at, HubJsonContext.Default.DateTime) });
         await using var r = await cmd.ExecuteReaderAsync();
         return await r.ReadAsync() ? (r.GetGuid(0), r.GetGuid(1), r.GetBoolean(2)) : null;
     }
@@ -946,7 +945,7 @@ public sealed class HubStore : IHubStore
     }
 
     /// A time as the JSON of <see cref="ActiveAlarm"/> holds it, without the quotes.
-    private static string JsonStamp(DateTime at) => JsonSerializer.Serialize(at, JsonOpts).Trim('"');
+    private static string JsonStamp(DateTime at) => JsonSerializer.Serialize(at, HubJsonContext.Default.DateTime).Trim('"');
 
     public async Task DeleteDeviceAsync(Guid deviceId)
     {
@@ -1079,8 +1078,8 @@ public sealed class HubStore : IHubStore
             ClientSettings = JsonNode.Parse(r.GetString(21))!.AsObject(),
             AlarmsJson = r.IsDBNull(22) ? null : r.GetString(22),
             AlarmStateJson = r.IsDBNull(23) ? null : r.GetString(23),
-            ActiveAlarm = r.IsDBNull(24) ? null : JsonSerializer.Deserialize<ActiveAlarm>(r.GetString(24), JsonOpts),
-            HubDisabledAlarms = JsonSerializer.Deserialize<List<Guid>>(r.GetString(25)) ?? [],
+            ActiveAlarm = r.IsDBNull(24) ? null : JsonSerializer.Deserialize(r.GetString(24), HubJsonContext.Default.ActiveAlarm),
+            HubDisabledAlarms = JsonSerializer.Deserialize(r.GetString(25), StoredJsonContext.Default.ListGuid) ?? [],
             AlarmRev = r.GetInt32(26),
             LastPushOkAt = r.IsDBNull(27) ? null : r.GetDateTime(27),
             PushFailingSince = r.IsDBNull(28) ? null : r.GetDateTime(28),

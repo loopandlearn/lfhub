@@ -499,7 +499,7 @@ are skipped. Test fixtures are synthetic.
 
 A push to `main` or `dev` runs the tests (with a Postgres service) and checks formatting;
 only then is the image built for linux-x64 and linux-arm64 with
-`dotnet publish /t:PublishContainer` and pushed to `ghcr.io/<owner>/<repository>`
+Native AOT from the `Dockerfile` and pushed to `ghcr.io/<owner>/<repository>`
 as `latest` from `main` and `dev` from `dev`, and as the commit's SHA.
 
 ## Versions

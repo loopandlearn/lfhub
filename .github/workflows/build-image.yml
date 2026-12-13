@@ -1,7 +1,7 @@
 name: Build and Push lfhub Image
 
-# The image is built by the .NET SDK (`/t:PublishContainer`) for linux-x64 and
-# linux-arm64 and pushed to ghcr.io/<owner>/<repository>: main as `latest`, dev as
+# The image is built from the Dockerfile with Native AOT for linux/amd64 and
+# linux/arm64 (arm64 cross-compiled on the x64 runner) and pushed to ghcr.io/<owner>/<repository>: main as `latest`, dev as
 # `dev`, each also under its commit's SHA. A manual run on another branch runs the
 # tests alone.
 #
@@ -124,10 +124,8 @@ jobs:
         with:
           ref: ${{ needs.bump-version.outputs.sha || github.sha }}
 
-      - name: Set up .NET
-        uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
@@ -136,15 +134,26 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push image
+      - name: Name the image
+        id: image
         env:
           REPOSITORY: ${{ github.repository }}
           CHANNEL: ${{ github.ref == 'refs/heads/main' && 'latest' || 'dev' }}
-        run: >
-          dotnet publish lfhub.csproj -c Release --self-contained false
-          /t:PublishContainer
-          -p:ContainerRegistry=ghcr.io
-          -p:ContainerRepository=${REPOSITORY,,}
-          -p:RepositoryUrl=${{ github.server_url }}/${{ github.repository }}
-          -p:HubChannel=${CHANNEL}
-          "-p:ContainerImageTags=\"${CHANNEL};$(git rev-parse HEAD)\""
+        run: |
+          echo "name=ghcr.io/${REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            HUB_CHANNEL=${{ steps.image.outputs.channel }}
+            SOURCE_REVISION=${{ steps.image.outputs.sha }}
+          tags: |
+            ${{ steps.image.outputs.name }}:${{ steps.image.outputs.channel }}
+            ${{ steps.image.outputs.name }}:${{ steps.image.outputs.sha }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}

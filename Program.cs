@@ -30,6 +30,7 @@ builder.Services.AddResponseCompression(o =>
     o.EnableForHttps = true;
     o.MimeTypes = ["application/json"];
 });
+builder.Services.AddHubJson();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(sp => new HubStore(dataSource, box, sp.GetRequiredService<ILogger<HubStore>>()));
 builder.Services.AddSingleton<IHubStore>(sp => sp.GetRequiredService<HubStore>());

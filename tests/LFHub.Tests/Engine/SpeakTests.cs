@@ -269,12 +269,26 @@ public class SpeakTests
             current, previous, NoForecast));
 
     [Fact]
-    public void Limits_AreTruncatedToWholeMgdl()
+    public void Limits_AreComparedAtDisplayPrecision()
     {
         var s = Settings("""{"speakBGAlways":false,"speakHighBG":true,"speakHighBGLimit":180.9}""");
-        Assert.Equal("High", HubEngine.SpeakReason(s, 180, 170, NoForecast));
+        Assert.Null(HubEngine.SpeakReason(s, 180, 170, NoForecast));
+        Assert.Equal("High", HubEngine.SpeakReason(s, 181, 170, NoForecast));
         var drop = Settings("""{"speakBGAlways":false,"speakProactiveLowBG":true,"speakFastDropDelta":10.9}""");
-        Assert.Equal("Proactive Low", HubEngine.SpeakReason(drop, 150, 160, NoForecast));
+        Assert.Null(HubEngine.SpeakReason(drop, 150, 160, NoForecast));
+        Assert.Equal("Proactive Low", HubEngine.SpeakReason(drop, 149, 160, NoForecast));
+    }
+
+    [Fact]
+    public void MmolLimits_MatchReadingsThatDisplayTheSame()
+    {
+        // 3.9 mmol/L picked in settings is stored as 70.26 mg/dL; 71 mg/dL also displays as 3.9.
+        var mmol = Settings("""{"speakBGAlways":false,"speakLowBG":true,"speakLowBGLimit":70.26,"units":"mmol/L"}""");
+        Assert.Equal("Low", HubEngine.SpeakReason(mmol, 71, 80, NoForecast));
+        Assert.Null(HubEngine.SpeakReason(mmol, 72, 80, NoForecast));
+        var mgdl = Settings("""{"speakBGAlways":false,"speakLowBG":true,"speakLowBGLimit":70.26}""");
+        Assert.Equal("Low", HubEngine.SpeakReason(mgdl, 70, 80, NoForecast));
+        Assert.Null(HubEngine.SpeakReason(mgdl, 71, 80, NoForecast));
     }
 
     [Theory]

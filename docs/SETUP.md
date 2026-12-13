@@ -13,15 +13,20 @@ One hub serves one family and one person.
 The image `ghcr.io/loopandlearn/lfhub:dev` is built from the `dev` branch; released
 versions will be tagged `latest`.
 
-To build the image yourself, with the .NET 10 SDK and Docker installed:
+To build the image yourself, with Docker and BuildKit (the default builder in
+current Docker; on its own Docker Engine needs the buildx plugin):
 
 ```sh
 git clone -b dev https://github.com/loopandlearn/lfhub && cd lfhub
-dotnet publish lfhub.csproj -c Release -r linux-x64 /t:PublishContainer -p:ContainerRepository=lfhub -p:ContainerImageTags=dev
+docker build -t lfhub:dev --build-arg SOURCE_REVISION=$(git rev-parse HEAD) .
 ```
 
-Use `-r linux-arm64` for an arm64 machine such as a Raspberry Pi. This puts
-`lfhub:dev` in the local Docker; use `image: lfhub:dev` below. A fork of the repository builds and pushes
+The hub is compiled to a native program, which takes a few minutes and a good
+deal of memory; on a small machine such as a Raspberry Pi the published image is
+easier. The build is for the machine's own architecture; add
+`--platform linux/arm64` or `--platform linux/amd64` to build for the other one,
+for example on a computer for a Raspberry Pi. This puts `lfhub:dev` in the local
+Docker; use `image: lfhub:dev` below. A fork of the repository builds and pushes
 `ghcr.io/<you>/lfhub` with its own GitHub Actions in the same way.
 
 ## What you need

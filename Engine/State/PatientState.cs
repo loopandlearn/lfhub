@@ -474,8 +474,10 @@ public sealed class PatientState : IDisposable
         FetchNeeds needs;
         lock (_lock)
         {
-            _due[Endpoint.Treatments] = start.AddMinutes(_needs.DownloadTreatments ? 10 : 1);
+            // TreatmentsTask.swift: every 2 minutes, every 10 while the socket is live.
+            _due[Endpoint.Treatments] = start.AddMinutes(_needs.DownloadTreatments ? (SocketLive ? 10 : 2) : 1);
             needs = _needs;
+            if (!needs.DownloadTreatments) _status.ClearTrioLoopEvidence();
         }
         if (!needs.DownloadTreatments) return;
 
@@ -491,7 +493,13 @@ public sealed class PatientState : IDisposable
         try
         {
             var response = await GetAsync("treatments", "/api/v1/treatments.json", query, ct, "treatments");
-            lock (_lock) lookups = _treatments.Apply(response, UtcNow(), needs.IageVisible);
+            lock (_lock)
+            {
+                var now = UtcNow();
+                lookups = _treatments.Apply(response, now, needs.IageVisible);
+                if (lookups is not null && response is JsonArray entries)
+                    _status.ApplyTrioTreatments(entries.Select(x => (JsonObject)x!).ToList(), now);
+            }
         }
         catch (FetchFailed)
         {
