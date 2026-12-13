@@ -6,19 +6,13 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>LFHub</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <Version>0.9.0</Version>
-
-    <!-- `dotnet publish /t:PublishContainer` builds the OCI image without Docker. -->
-    <ContainerBaseImage>mcr.microsoft.com/dotnet/aspnet:10.0</ContainerBaseImage>
-    <RuntimeIdentifiers>linux-x64;linux-arm64</RuntimeIdentifiers>
-    <ContainerRuntimeIdentifiers>linux-x64;linux-arm64</ContainerRuntimeIdentifiers>
+    <!-- Published as one native executable; the image is built by the Dockerfile. -->
+    <PublishAot>true</PublishAot>
+    <Version>0.10.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
-    <ContainerPort Include="8080" Type="tcp" />
-    <!-- Links the image to the repository that built it (RepositoryUrl, set by the workflow). -->
-    <ContainerLabel Include="org.opencontainers.image.source" Value="$(RepositoryUrl)" Condition="'$(RepositoryUrl)' != ''" />
-    <!-- The image tag the hub is published under (HubChannel, set by the workflow), reported in /v1/me. -->
+    <!-- The image tag the hub is published under (HubChannel, set by the Dockerfile), reported in /v1/me. -->
     <AssemblyMetadata Include="Channel" Value="$(HubChannel)" Condition="'$(HubChannel)' != ''" />
   </ItemGroup>
 

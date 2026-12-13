@@ -134,7 +134,7 @@ public sealed partial class HubEngine
         }).ToList();
 
         var alarmState = device.AlarmStateJson is { } json
-            ? JsonSerializer.Deserialize<AlarmState>(json) ?? new AlarmState()
+            ? JsonSerializer.Deserialize(json, StoredJsonContext.Default.AlarmState) ?? new AlarmState()
             : new AlarmState();
 
         var stops = new List<(ActiveAlarm Alarm, AlarmStopReason Reason)>();
@@ -216,7 +216,7 @@ public sealed partial class HubEngine
             active = null;
         }
 
-        if (!await _store.SaveAlarmEvaluationAsync(device.Id, device.AlarmRev, JsonSerializer.Serialize(alarmState),
+        if (!await _store.SaveAlarmEvaluationAsync(device.Id, device.AlarmRev, JsonSerializer.Serialize(alarmState, StoredJsonContext.Default.AlarmState),
                 active, disable))
         {
             _log.LogInformation("Alarm check on {Device} not saved and nothing sent: the app handled an alarm or uploaded alarms meanwhile",
@@ -240,11 +240,11 @@ public sealed partial class HubEngine
     private async Task StopForAlarmsOffAsync(Device device, ActiveAlarm sounding, CancellationToken ct)
     {
         var alarmState = device.AlarmStateJson is { } json
-            ? JsonSerializer.Deserialize<AlarmState>(json) ?? new AlarmState()
+            ? JsonSerializer.Deserialize(json, StoredJsonContext.Default.AlarmState) ?? new AlarmState()
             : new AlarmState();
         alarmState.CurrentAlarmId = null;
         alarmState.CurrentAlarmTitleOverride = null;
-        if (!await _store.SaveAlarmEvaluationAsync(device.Id, device.AlarmRev, JsonSerializer.Serialize(alarmState),
+        if (!await _store.SaveAlarmEvaluationAsync(device.Id, device.AlarmRev, JsonSerializer.Serialize(alarmState, StoredJsonContext.Default.AlarmState),
                 null, []))
             return;
         _log.LogInformation("Alarm {Alarm} on {Device} stopped: alarms turned off", sounding.AlarmId, device.Id);
