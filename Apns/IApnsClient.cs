@@ -35,4 +35,7 @@ public interface IApnsClient
 
     Task<PushResult> SendLiveActivityAsync(ApnsConfig cfg, string token, System.Text.Json.Nodes.JsonObject aps,
         CancellationToken ct, IReadOnlyDictionary<string, string>? headers = null);
+
+    /// <summary>A WidgetKit push that reloads the widgets of the app <paramref name="bundleId"/> on the device of <paramref name="token"/>.</summary>
+    Task<PushResult> SendWidgetsAsync(ApnsConfig cfg, string token, string bundleId, CancellationToken ct);
 }

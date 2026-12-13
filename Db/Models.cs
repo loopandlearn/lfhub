@@ -58,6 +58,8 @@ public sealed class Device
     /// The device pushes with an admin device's APNs key.
     public bool ApnsKeyShared { get; init; }
     public LiveActivityState LiveActivity { get; init; } = new();
+    /// The Apple Watch BG complication's push registration; null without one.
+    public WatchComplicationPush? WatchComplication { get; init; }
     public JsonObject ClientSettings { get; init; } = new();
     public string? AlarmsJson { get; init; }
     public string? AlarmStateJson { get; init; }
@@ -88,6 +90,13 @@ public sealed class Device
 
     /// A hub setting that is true; anything else, including a value of another type, is off.
     private bool Flag(string key) => Settings[key] is JsonValue v && v.TryGetValue<bool>(out var on) && on;
+}
+
+/// <summary>The Apple Watch BG complication's WidgetKit push token and the watch app's bundle id.</summary>
+public sealed record WatchComplicationPush(string Token, string BundleId)
+{
+    /// Leaves out the push token, so a logged record carries none.
+    public override string ToString() => $"WatchComplicationPush {{ BundleId = {BundleId} }}";
 }
 
 /// <summary>

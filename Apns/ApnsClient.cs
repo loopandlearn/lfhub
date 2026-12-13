@@ -265,6 +265,14 @@ public sealed class ApnsClient : IApnsClient, IDisposable
         SendAsync(cfg, token, $"{cfg.BundleId}.push-type.liveactivity", new JsonObject { ["aps"] = aps },
             "liveactivity", "10", ct, headers);
 
+    /// <summary>
+    /// A WidgetKit push (<c>content-changed</c>): the device reloads the app's push-enabled
+    /// widgets, as budgeted by the system. The topic is the app's bundle id; the team's key signs it.
+    /// </summary>
+    public Task<PushResult> SendWidgetsAsync(ApnsConfig cfg, string token, string bundleId, CancellationToken ct) =>
+        SendAsync(cfg, token, $"{bundleId}.push-type.widgets",
+            new JsonObject { ["aps"] = new JsonObject { ["content-changed"] = true } }, "widgets", "10", ct);
+
     private async Task<PushResult> SendAsync(ApnsConfig cfg, string deviceToken, string topic, JsonObject payload,
         string pushType, string priority, CancellationToken ct, IReadOnlyDictionary<string, string>? headers = null)
     {

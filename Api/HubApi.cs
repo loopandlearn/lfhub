@@ -30,6 +30,9 @@ public sealed record TestAlarmRequest(string? Title, string? Sound, int? DelaySe
 /// <param name="ActivityToken">Null leaves it as stored; empty means the activity is gone.</param>
 /// <param name="RenewBy">The activity's renewal deadline, Unix seconds.</param>
 public sealed record LiveActivityRequest(string? ActivityToken, string? PushToStartToken, double? RenewBy);
+/// <param name="Token">The Apple Watch BG complication's WidgetKit push token, hex; empty forgets it.</param>
+/// <param name="BundleId">The watch app's bundle id, which the pushes are addressed to.</param>
+public sealed record WatchComplicationRequest(string? Token, string? BundleId);
 
 public static partial class HubApi
 {
@@ -279,6 +282,7 @@ public static partial class HubApi
                         lastPushAt = device.LiveActivity.LastPushAt,
                         lastPushStatus = device.LiveActivity.LastPushStatus,
                     },
+                    watchComplicationRegistered = device.WatchComplication is not null,
                 },
                 patient = new
                 {
@@ -395,6 +399,23 @@ public static partial class HubApi
             var renewBy = req.RenewBy is > 0 ? DateTime.UnixEpoch.AddSeconds(req.RenewBy.Value) : (DateTime?)null;
             await store.ReportLiveActivityAsync(device.Id, req.ActivityToken?.Trim(), req.PushToStartToken?.Trim(),
                 renewBy);
+            engine.Kick(device.PatientId);
+            return Results.NoContent();
+        });
+
+        v1.MapPut("/device/watchcomplication", async (WatchComplicationRequest req, HttpContext ctx, HubStore store,
+            HubEngine engine, ILogger<HubEngine> log) =>
+        {
+            if (await Authenticate(ctx, store) is not { } device) return Results.Unauthorized();
+            var token = req.Token?.Trim() ?? "";
+            var bundleId = req.BundleId?.Trim() ?? "";
+            if (token.Length > 0 && !PushTokenPattern().IsMatch(token))
+                return Results.Problem("token must be the complication's push token in hex", statusCode: 400);
+            if (token.Length > 0 && !BundleIdPattern().IsMatch(bundleId))
+                return Results.Problem("bundleId may hold only letters, digits, '.' and '-'", statusCode: 400);
+            await store.SetWatchComplicationAsync(device.Id, token, bundleId);
+            log.LogInformation("Watch complication push {What} for {Device}", token.Length > 0 ? "registered" : "removed",
+                device.Id);
             engine.Kick(device.PatientId);
             return Results.NoContent();
         });

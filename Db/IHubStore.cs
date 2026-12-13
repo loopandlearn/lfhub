@@ -13,6 +13,7 @@ public interface IHubStore
     Task ClearLastBadgeAsync(Guid deviceId);
     Task RecordLiveActivityPushAsync(Guid deviceId, string? fingerprint, string status, bool delivered, bool tokenGone);
     Task RecordLiveActivityRenewalAsync(Guid deviceId, bool started, string status, bool pushToStartTokenGone);
+    Task ClearWatchComplicationAsync(Guid deviceId, string token);
     Task<bool> SaveAlarmEvaluationAsync(Guid deviceId, int readRev, string stateJson, ActiveAlarm? active,
         IReadOnlyCollection<Guid> disable);
     Task<bool> RecordAlarmPushAsync(Guid deviceId, Guid alarmId, DateTime firedAt, DateTime at, string status);

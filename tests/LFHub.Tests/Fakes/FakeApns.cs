@@ -22,6 +22,9 @@ internal sealed class FakeApns : IApnsClient
     public List<string> LatestBg { get; } = [];
     public List<SpeakPush> Speeches { get; } = [];
     public List<LiveActivityPush> LiveActivities { get; } = [];
+    public sealed record WidgetsPush(string Token, string BundleId);
+
+    public List<WidgetsPush> Widgets { get; } = [];
     /// The kinds of push in the order they went out: badge, alarm, liveactivity.
     public List<string> Sent { get; } = [];
 
@@ -67,6 +70,13 @@ internal sealed class FakeApns : IApnsClient
         bool mmol, DateTime nowUtc, CancellationToken ct)
     {
         Speeches.Add(new SpeakPush(title, current, previous, language, mmol, nowUtc));
+        return Task.FromResult(Result);
+    }
+
+    public Task<PushResult> SendWidgetsAsync(ApnsConfig cfg, string token, string bundleId, CancellationToken ct)
+    {
+        Widgets.Add(new WidgetsPush(token, bundleId));
+        Sent.Add("widgets");
         return Task.FromResult(Result);
     }
 

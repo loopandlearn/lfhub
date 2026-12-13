@@ -48,6 +48,7 @@ internal sealed class FakeStore(TimeProvider time) : IHubStore
         public DateTime? PushFailingSince { get; set; }
         public bool? LastAlarmPushOk { get; set; }
         public bool PushTokenGone { get; set; }
+        public WatchComplicationPush? WatchComplication { get; set; }
 
         public AlarmState? AlarmState => AlarmStateJson is { } j ? JsonSerializer.Deserialize<AlarmState>(j) : null;
 
@@ -83,6 +84,7 @@ internal sealed class FakeStore(TimeProvider time) : IHubStore
             LastPushOkAt = LastPushOkAt,
             PushFailingSince = PushFailingSince,
             LastAlarmPushOk = LastAlarmPushOk,
+            WatchComplication = WatchComplication,
         };
     }
 
@@ -204,6 +206,13 @@ internal sealed class FakeStore(TimeProvider time) : IHubStore
         row.LaRenewalFailed = !started;
         row.LaLastFingerprint = null;
         if (pushToStartTokenGone) row.LaPushToStartToken = null;
+        return Task.CompletedTask;
+    }
+
+    public Task ClearWatchComplicationAsync(Guid deviceId, string token)
+    {
+        var row = Devices[deviceId];
+        if (row.WatchComplication?.Token == token) row.WatchComplication = null;
         return Task.CompletedTask;
     }
 

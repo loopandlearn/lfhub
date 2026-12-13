@@ -53,6 +53,8 @@ public sealed partial class HubEngine : BackgroundService
     /// When each device's activity renewal was last attempted. Updates to the old
     /// activity keep its last push time moving, so the retry is timed from this.
     private readonly ConcurrentDictionary<Guid, DateTime> _lastRenewalAttempt = new();
+    /// The reading each device's watch complication was last pushed for.
+    private readonly ConcurrentDictionary<Guid, DateTime> _complicationPushedFor = new();
 
     private readonly IHubStore _store;
     private readonly IApnsClient _apns;
@@ -410,6 +412,7 @@ public sealed partial class HubEngine : BackgroundService
                     () => AlarmsAsync(device, rt.State, settings[device.Id], newData, alarmCheck.Token), alarmCheck.Token);
                 await GuardAsync("Badge", device.Id, () => BadgeAsync(device, rt.State.LatestReading, settings[device.Id].Mmol, ct), ct);
                 await GuardAsync("Live Activity", device.Id, () => LiveActivityAsync(device, rt.State, settings[device.Id], ct), ct);
+                await GuardAsync("Watch complication", device.Id, () => WatchComplicationAsync(device, rt.State.LatestReading, ct), ct);
                 await GuardAsync("Speak", device.Id, () => SpeakAsync(device, rt.State, settings[device.Id], ct), ct);
             }
         }
@@ -584,6 +587,27 @@ public sealed partial class HubEngine : BackgroundService
             _log.LogInformation("Live Activity updated on {Device}", device.Id);
         else
             _log.LogWarning("Live Activity update to {Device} failed: {Status}", device.Id, result.Status);
+    }
+
+    /// <summary>
+    /// Pushes the Apple Watch BG complication once for each new reading that is fresh, so the
+    /// reload it brings fetches that reading. The watch budgets these pushes like reloads.
+    /// </summary>
+    private async Task WatchComplicationAsync(Device device, (DateTime At, int Mgdl)? reading, CancellationToken ct)
+    {
+        if (device.WatchComplication is not { } complication || device.Apns is null) return;
+        if (reading is not { } r || UtcNow - r.At >= StaleAfter) return;
+        if (_complicationPushedFor.TryGetValue(device.Id, out var pushedFor) && r.At <= pushedFor) return;
+        _complicationPushedFor[device.Id] = r.At;
+
+        var result = await _apns.SendWidgetsAsync(device.Apns, complication.Token, complication.BundleId, ct);
+        if (result.Delivered)
+        {
+            _log.LogInformation("Watch complication pushed to {Device}", device.Id);
+            return;
+        }
+        _log.LogWarning("Watch complication push to {Device} failed: {Status}", device.Id, result.Status);
+        if (result.TokenGone) await _store.ClearWatchComplicationAsync(device.Id, complication.Token);
     }
 
     /// <summary>

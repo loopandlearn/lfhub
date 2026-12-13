@@ -121,6 +121,13 @@ public sealed class HubStore : IHubStore
             expires_at  TIMESTAMPTZ NOT NULL
         );
         """,
+        // The Apple Watch BG complication's WidgetKit push token, and the watch app's bundle id
+        // its pushes are addressed to.
+        """
+        ALTER TABLE lfhub.devices
+            ADD COLUMN watch_complication_token     TEXT,
+            ADD COLUMN watch_complication_bundle_id TEXT;
+        """,
     ];
 
     /// <summary>The schema version a migrated database is at.</summary>
@@ -414,7 +421,8 @@ public sealed class HubStore : IHubStore
         "apns_key_id, apns_key_sealed, last_badge, last_push_at, last_push_status, last_seen_at, " +
         "la_token, la_push_to_start_token, la_renew_by, la_renewal_failed, la_last_fingerprint, la_last_push_at, " +
         "la_last_push_status, client_settings::text, alarms_json, alarm_state::text, active_alarm::text, " +
-        "hub_disabled_alarms::text, alarm_rev, last_push_ok_at, push_failing_since, last_alarm_push_ok, created_at, role, apns_key_shared";
+        "hub_disabled_alarms::text, alarm_rev, last_push_ok_at, push_failing_since, last_alarm_push_ok, created_at, role, apns_key_shared, " +
+        "watch_complication_token, watch_complication_bundle_id";
 
     public async Task<(Guid Id, string Key)> CreateDeviceAsync(Guid patientId, string name, string role)
     {
@@ -462,7 +470,8 @@ public sealed class HubStore : IHubStore
             "apns_token = NULL, apns_env = NULL, apns_bundle_id = NULL, apns_team_id = NULL, apns_key_id = NULL, " +
             "apns_key_sealed = NULL, apns_key_shared = false, last_badge = NULL, push_token_gone = false, " +
             "push_failing_since = NULL, la_token = NULL, la_push_to_start_token = NULL, la_renew_by = NULL, " +
-            "la_renewal_failed = false, la_last_fingerprint = NULL " +
+            "la_renewal_failed = false, la_last_fingerprint = NULL, " +
+            "watch_complication_token = NULL, watch_complication_bundle_id = NULL " +
             "WHERE id = @id AND patient_id = @p AND (NOT @m OR role <> 'admin') RETURNING id");
         cmd.Parameters.AddWithValue("m", membersOnly);
         cmd.Parameters.AddWithValue("p", patientId);
@@ -708,6 +717,34 @@ public sealed class HubStore : IHubStore
         cmd.Parameters.AddWithValue("s", status);
         cmd.Parameters.AddWithValue("st", started);
         cmd.Parameters.AddWithValue("pg", pushToStartTokenGone);
+        cmd.Parameters.AddWithValue("id", deviceId);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    // MARK: watch complication
+
+    /// <summary>
+    /// Keeps the watch complication's push token and the watch app's bundle id; an empty token
+    /// forgets them.
+    /// </summary>
+    public async Task SetWatchComplicationAsync(Guid deviceId, string token, string bundleId)
+    {
+        await using var cmd = _ds.CreateCommand(
+            "UPDATE lfhub.devices SET watch_complication_token = nullif(@t, ''), " +
+            "watch_complication_bundle_id = CASE WHEN @t = '' THEN NULL ELSE @b END WHERE id = @id");
+        cmd.Parameters.AddWithValue("t", token);
+        cmd.Parameters.AddWithValue("b", bundleId);
+        cmd.Parameters.AddWithValue("id", deviceId);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>APNs rejected the complication's token as gone: it is dropped until the app sends a new one.</summary>
+    public async Task ClearWatchComplicationAsync(Guid deviceId, string token)
+    {
+        await using var cmd = _ds.CreateCommand(
+            "UPDATE lfhub.devices SET watch_complication_token = NULL, watch_complication_bundle_id = NULL " +
+            "WHERE id = @id AND watch_complication_token = @t");
+        cmd.Parameters.AddWithValue("t", token);
         cmd.Parameters.AddWithValue("id", deviceId);
         await cmd.ExecuteNonQueryAsync();
     }
@@ -999,6 +1036,7 @@ public sealed class HubStore : IHubStore
             CreatedAt = r.GetDateTime(30),
             Role = r.GetString(31),
             ApnsKeyShared = r.GetBoolean(32),
+            WatchComplication = r.IsDBNull(33) || r.IsDBNull(34) ? null : new WatchComplicationPush(r.GetString(33), r.GetString(34)),
         };
     }
 }
