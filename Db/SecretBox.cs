@@ -29,6 +29,40 @@ public sealed class SecretBox
         return Convert.ToBase64String([.. nonce, .. tag, .. cipher]);
     }
 
+    /// <summary>
+    /// Whether <paramref name="sealedText"/> opens under the key: its tag is checked by decrypting
+    /// into a buffer that is zeroed before returning, and no string of the secret is made.
+    /// </summary>
+    public bool Opens(string sealedText)
+    {
+        byte[] all;
+        try
+        {
+            all = Convert.FromBase64String(sealedText);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+        if (all.Length < 28) return false;
+        var plain = new byte[all.Length - 28];
+        try
+        {
+            using var aes = new AesGcm(_key, 16);
+            aes.Decrypt(all.AsSpan(0, 12), all.AsSpan(28), all.AsSpan(12, 16), plain);
+            return true;
+        }
+        catch (CryptographicException)
+        {
+            return false;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plain);
+            CryptographicOperations.ZeroMemory(all);
+        }
+    }
+
     public string Open(string sealedText)
     {
         var all = Convert.FromBase64String(sealedText);

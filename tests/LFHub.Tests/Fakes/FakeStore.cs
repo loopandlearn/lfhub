@@ -244,6 +244,79 @@ internal sealed class FakeStore(TimeProvider time) : IHubStore
     /// The engine lock this store handed out, if any.
     public FakeEngineLock? EngineLock { get; private set; }
 
+    /// One device's iCloud row: the account and what the writer recorded.
+    public sealed class ICloudRow
+    {
+        public required LFHub.ICloud.ICloudCredentials Credentials { get; set; }
+        public Uri? AddressBook { get; set; }
+        public long Generation { get; set; } = 1;
+        public string Status { get; set; } = ICloudStatus.Pending;
+        public bool? LastWrote { get; set; }
+        public Dictionary<string, ICloudCardState> Cards { get; set; } = [];
+        public Dictionary<string, ICloudCardRef> Refs { get; set; } = [];
+        public int Saves { get; set; }
+        public DateTime? NoticeSentAt { get; set; }
+        public ICloudCalendarState? Calendar { get; set; }
+        public ICloudCalendarRef? CalendarRef { get; set; }
+        public int CalendarSaves { get; set; }
+        /// When a calendar save last recorded a write.
+        public DateTime? CalendarWroteAt { get; set; }
+    }
+
+    public Dictionary<Guid, ICloudRow> ICloud { get; } = [];
+
+    /// Runs as the writer reads a device's account, e.g. to change it underneath a write.
+    public Action<Guid>? OnICloudRead { get; set; }
+
+    public Task<ICloudAccount?> ICloudAccountAsync(Guid deviceId)
+    {
+        OnICloudRead?.Invoke(deviceId);
+        return Task.FromResult(ICloud.TryGetValue(deviceId, out var row)
+            ? new ICloudAccount(row.Credentials, row.AddressBook is { } book ? new ICloudEndpoints(book) : null,
+                row.Generation, row.Status, new Dictionary<string, ICloudCardState>(row.Cards),
+                new Dictionary<string, ICloudCardRef>(row.Refs), row.NoticeSentAt, row.Calendar, row.CalendarRef)
+            : null);
+    }
+
+    public Task<bool> SaveICloudContactAsync(Guid deviceId, long generation, string status, bool wrote,
+        IReadOnlyDictionary<string, ICloudCardState> cards, IReadOnlyDictionary<string, ICloudCardRef> refs)
+    {
+        if (!ICloud.TryGetValue(deviceId, out var row) || row.Generation != generation) return Task.FromResult(false);
+        row.Status = status;
+        row.LastWrote = wrote;
+        row.Cards = cards.ToDictionary();
+        row.Refs = refs.ToDictionary();
+        row.Saves++;
+        return Task.FromResult(true);
+    }
+
+    public Task<bool> SaveICloudCalendarAsync(Guid deviceId, long generation, ICloudCalendarState? state,
+        ICloudCalendarRef calendarRef, bool wrote)
+    {
+        if (!ICloud.TryGetValue(deviceId, out var row) || row.Generation != generation) return Task.FromResult(false);
+        row.Calendar = state;
+        row.CalendarRef = calendarRef;
+        if (wrote) row.CalendarWroteAt = Now;
+        row.CalendarSaves++;
+        return Task.FromResult(true);
+    }
+
+    public Task<bool> MarkICloudUnauthorizedAsync(Guid deviceId, long generation)
+    {
+        if (!ICloud.TryGetValue(deviceId, out var row) || row.Generation != generation ||
+            row.Status == ICloudStatus.Unauthorized)
+            return Task.FromResult(false);
+        row.Status = ICloudStatus.Unauthorized;
+        return Task.FromResult(true);
+    }
+
+    public Task<bool> MarkICloudNoticeSentAsync(Guid deviceId, long generation)
+    {
+        if (!ICloud.TryGetValue(deviceId, out var row) || row.Generation != generation) return Task.FromResult(false);
+        row.NoticeSentAt = Now;
+        return Task.FromResult(true);
+    }
+
     public Task<IEngineLock?> TryLockEngineAsync(CancellationToken ct)
     {
         if (EngineLockedElsewhere || EngineLock is { Held: true }) return Task.FromResult<IEngineLock?>(null);

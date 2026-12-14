@@ -6,6 +6,7 @@ using LFHub.Db;
 using LFHub.Engine;
 using LFHub.Engine.State;
 using LFHub.Nightscout;
+using Npgsql;
 
 namespace LFHub.Api;
 
@@ -34,7 +35,7 @@ public sealed record LiveActivityRequest(string? ActivityToken, string? PushToSt
 public static partial class HubApi
 {
     private static readonly HashSet<string> SettingsKeys =
-        ["badge", "unit", "liveActivity", "alarms", "criticalAlerts", "appVersion", "features"];
+        ["badge", "unit", "liveActivity", "alarms", "criticalAlerts", "appVersion", "features", "contact", "calendar"];
 
     /// <param name="statusKey">
     /// Unlocks the details of /status (counts, problems, `fresh`); null keeps them closed.
@@ -241,12 +242,23 @@ public static partial class HubApi
             return Results.NoContent();
         });
 
-        v1.MapGet("/me", async (HttpContext ctx, HubStore store, HubEngine engine) =>
+        v1.MapGet("/me", async (HttpContext ctx, HubStore store, HubEngine engine, ILogger<HubEngine> log) =>
         {
             if (await Authenticate(ctx, store) is not { } device) return Results.Unauthorized();
             var patient = await store.GetPatientAsync(device.PatientId);
             var live = engine.Status(device.PatientId);
             var alarmCount = engine.AlarmExport(device)?.Alarms.Count;
+            // Null when the iCloud state cannot be read: the rest of /v1/me still answers, and the app
+            // keeps what it last knew; it must not take a failed read for "not configured".
+            MeICloud? icloud = null;
+            try
+            {
+                icloud = MeICloudOf(await store.ICloudStatusAsync(device.Id));
+            }
+            catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException)
+            {
+                log.LogWarning("iCloud state for {Device} could not be read", device.Id);
+            }
             return Results.Ok(new MeResponse(
                 new MeHub(HubInfo.Version, HubInfo.Api, HubInfo.Features, HubInfo.Channel),
                 new MeDevice(
@@ -274,7 +286,8 @@ public static partial class HubApi
                         device.LiveActivity.RenewBy,
                         device.LiveActivity.RenewalFailed,
                         device.LiveActivity.LastPushAt,
-                        device.LiveActivity.LastPushStatus)),
+                        device.LiveActivity.LastPushStatus),
+                    icloud),
                 new MePatient(
                     patient!.Id,
                     patient.Name,
@@ -373,6 +386,7 @@ public static partial class HubApi
 
             var settings = await store.MergeSettingsAsync(device.Id, patch);
             log.LogInformation("Hub settings from {Device}: {Settings}", device.Id, settings.ToJsonString());
+            ctx.RequestServices.GetService<LFHub.ICloud.ICloudWriter>()?.ReleaseCalendarHold(device.Id);
             engine.Kick(device.PatientId);
             return Results.Ok(settings);
         });
@@ -397,6 +411,8 @@ public static partial class HubApi
             await store.SetClientSettingsAsync(device.Id, settings);
             log.LogInformation("Client settings uploaded by {Device}: {Keys}", device.Id,
                 string.Join(", ", settings.Select(kv => kv.Key).Order()));
+            // The calendar chosen may have been created or renamed in iCloud since it was looked for.
+            ctx.RequestServices.GetService<LFHub.ICloud.ICloudWriter>()?.ReleaseCalendarHold(device.Id);
             engine.Kick(device.PatientId);
             return Results.NoContent();
         });
@@ -523,7 +539,14 @@ public static partial class HubApi
         v1.MapDelete("/device", async (HttpContext ctx, HubStore store, HubEngine engine, ILogger<HubEngine> log) =>
         {
             if (await Authenticate(ctx, store) is not { } device) return Results.Unauthorized();
-            await store.DeleteDeviceAsync(device.Id);
+            // Its contact cards get the stale image before its iCloud credentials go with it.
+            if (ctx.RequestServices.GetService<LFHub.ICloud.ICloudWriter>() is { } writer)
+                await writer.WriteStaleThenAsync(device.Id, LFHub.ICloud.ICloudWriter.StaleWriteLimit, async () =>
+                {
+                    await store.DeleteDeviceAsync(device.Id);
+                    return true;
+                });
+            else await store.DeleteDeviceAsync(device.Id);
             log.LogInformation("Device {Device} left the hub", device.Id);
             engine.Reload();
             return Results.NoContent();
@@ -543,7 +566,15 @@ public static partial class HubApi
         {
             if (await Authenticate(ctx, store) is not { } device) return Results.Unauthorized();
             if (!device.IsAdmin) return Results.Problem("only an admin device can remove another device", statusCode: 403);
-            if (!await store.DeletePatientDeviceAsync(device.PatientId, deviceId))
+            // Only a device of the same patient gets its cards made stale.
+            var writer = (await store.DeviceAsync(deviceId))?.PatientId == device.PatientId
+                ? ctx.RequestServices.GetService<LFHub.ICloud.ICloudWriter>()
+                : null;
+            var deleted = writer is null
+                ? await store.DeletePatientDeviceAsync(device.PatientId, deviceId)
+                : await writer.WriteStaleThenAsync(deviceId, LFHub.ICloud.ICloudWriter.StaleWriteLimit,
+                    () => store.DeletePatientDeviceAsync(device.PatientId, deviceId));
+            if (!deleted)
                 return Results.Problem("unknown device", statusCode: 404);
             log.LogInformation("Device {Device} removed by {By}", deviceId, device.Id);
             engine.Reload();
@@ -630,6 +661,8 @@ public static partial class HubApi
             engine.Reload();
             return Results.NoContent();
         });
+
+        MapICloud(v1, time);
     }
 
     /// How long an invite code works.
@@ -705,9 +738,9 @@ public static partial class HubApi
     /// 9999-12-31T23:59:59Z, the last second a DateTime holds.
     private const double MaxUnixSeconds = 253_402_300_799;
 
-    private static IResult TooManyRequests(HttpContext ctx, string detail)
+    private static IResult TooManyRequests(HttpContext ctx, string detail, int retryAfterSeconds = 60)
     {
-        ctx.Response.Headers.RetryAfter = "60";
+        ctx.Response.Headers.RetryAfter = retryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
         return Results.Problem(detail, statusCode: 429);
     }
 

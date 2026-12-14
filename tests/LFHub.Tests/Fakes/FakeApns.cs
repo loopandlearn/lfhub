@@ -63,6 +63,15 @@ internal sealed class FakeApns : IApnsClient
         return Task.FromResult(Result);
     }
 
+    public List<(string Title, string Body)> Notices { get; } = [];
+
+    public Task<PushResult> SendNoticeAsync(ApnsConfig cfg, string title, string body, CancellationToken ct)
+    {
+        Notices.Add((title, body));
+        Sent.Add("notice");
+        return Task.FromResult(Result);
+    }
+
     public Task<PushResult> SendSpeakAsync(ApnsConfig cfg, string title, int current, int previous, string language,
         bool mmol, DateTime nowUtc, CancellationToken ct)
     {

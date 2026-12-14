@@ -37,6 +37,9 @@ Docker; use `image: lfhub:dev` below. A fork of the repository builds and pushes
 - A domain name and HTTPS in front of the hub (a reverse proxy such as Caddy,
   Traefik or nginx). The hub speaks plain HTTP on port 8080 and must only be
   reached through HTTPS.
+- Outgoing HTTPS from the hub to Nightscout or Dexcom, Apple's push service, and
+  `*.icloud.com` for the watch face (contact photos and calendar events in each
+  user's iCloud). Without iCloud the rest works; the watch face shows as unreachable.
 - LoopFollow on iOS 26 or later on each phone, with an APN key under
   Settings → APN on the phone that sets up the hub. Family members on the same
   LoopFollow build (the same Apple team) need no key of their own.
@@ -204,7 +207,8 @@ It answers 200 while the hub, its database and the data source are healthy, and
 Back up the database regularly, for example with
 `pg_dump -Fc -U lfhub lfhub > lfhub.dump`, and keep the master key in a
 separate safe place: the stored passwords and keys in a backup can only be read
-with it.
+with it. That includes the Apple IDs and app-specific passwords family members
+entered for the watch face.
 
 ## Upgrades
 

@@ -12,7 +12,7 @@ namespace LFHub.Db;
 /// All persistence for the hub. Secrets are sealed with <see cref="SecretBox"/>
 /// before they reach the database; device keys are stored only as SHA-256.
 /// </summary>
-public sealed class HubStore : IHubStore
+public sealed partial class HubStore : IHubStore
 {
     private static readonly string[] Migrations =
     [
@@ -122,6 +122,34 @@ public sealed class HubStore : IHubStore
             expires_at  TIMESTAMPTZ NOT NULL
         );
         """,
+        // A device's iCloud account for the watch-face contact and calendar. The Apple ID and
+        // app-specific password, the account's addresses and the cards' and calendar's
+        // addresses are sealed. Not copied with a device; kept when a phone takes it over.
+        // generation takes a new value from the sequence each time credentials are set. The
+        // migration runs unchanged on a database that already has it, so its number may move.
+        """
+        CREATE SEQUENCE IF NOT EXISTS lfhub.device_icloud_generation;
+        CREATE TABLE IF NOT EXISTS lfhub.device_icloud (
+            device_id           UUID PRIMARY KEY REFERENCES lfhub.devices(id) ON DELETE CASCADE,
+            credentials_sealed  TEXT NOT NULL,
+            endpoints_sealed    TEXT,
+            status              TEXT NOT NULL DEFAULT 'pending',
+            status_at           TIMESTAMPTZ,
+            last_write_ok_at    TIMESTAMPTZ,
+            failing_since       TIMESTAMPTZ,
+            retry_after         TIMESTAMPTZ,
+            contact_state       JSONB NOT NULL DEFAULT '{}',
+            contact_refs_sealed TEXT,
+            calendar_state      JSONB NOT NULL DEFAULT '{}',
+            calendar_ref_sealed TEXT,
+            created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+            generation          BIGINT NOT NULL DEFAULT nextval('lfhub.device_icloud_generation')
+        );
+        """,
+        // When the device was told that Apple refused its iCloud password; cleared with new credentials.
+        """
+        ALTER TABLE lfhub.device_icloud ADD COLUMN IF NOT EXISTS notice_sent_at TIMESTAMPTZ;
+        """,
     ];
 
     /// <summary>The schema version a migrated database is at.</summary>
@@ -153,6 +181,16 @@ public sealed class HubStore : IHubStore
         return null;
     }
 
+    /// Whether a sealed value opens, without making a string of it; logged as <see cref="OpenOrNull"/> does.
+    private bool SealedOpens(string sealedText, string what, Guid rowId)
+    {
+        if (_box.Opens(sealedText)) return true;
+        if (_unopenedLogged.TryAdd((what, rowId), true))
+            _log.LogError("The stored {What} of {Row} does not open with LFHUB_MASTER_KEY; it is treated as unset",
+                what, rowId);
+        return false;
+    }
+
     private string? TryOpen(string sealedText)
     {
         try
@@ -170,6 +208,8 @@ public sealed class HubStore : IHubStore
     /// <summary>
     /// How many stored secrets (Nightscout tokens, Dexcom accounts, APNs keys) do not open
     /// under the current master key. A query, so it also fails when the database does.
+    /// iCloud credentials are not counted: one that does not open concerns its device alone,
+    /// which reports <see cref="ICloudStatus.NeedsPassword"/>.
     /// </summary>
     public async Task<int> UnopenedSecretsAsync(CancellationToken ct)
     {

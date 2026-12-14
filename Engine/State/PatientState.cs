@@ -187,6 +187,38 @@ public sealed class PatientState : IDisposable
         }
     }
 
+    /// <summary>
+    /// The latest reading with the change from the one before it (null without one), its
+    /// direction and the loop's IOB, for the contact images; null before any reading.
+    /// </summary>
+    public LFHub.ICloud.WatchReading? LatestWatchReading
+    {
+        get
+        {
+            lock (_lock)
+            {
+                var readings = _bg?.Window(_needs.DownloadDays);
+                if (readings is not { Count: > 0 })
+                    return _bg is null && LastKnownReading is { } known
+                        ? new LFHub.ICloud.WatchReading(known.At, known.Mgdl, null, null, null)
+                        : null;
+                var latest = readings[^1];
+                return new LFHub.ICloud.WatchReading(Swift.FromUnix(latest.Date), latest.Sgv,
+                    readings.Count >= 2 ? latest.Sgv - readings[^2].Sgv : null, latest.Direction, _status.Iob);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The loop's COB and the basal as a device with these settings shows it (Storage.lastBasal;
+    /// empty when unknown), for the calendar event.
+    /// </summary>
+    public (double? Cob, string Basal) CalendarValues(ClientSettings settings)
+    {
+        lock (_lock)
+            return (_status.Cob, _treatments.ViewFor(settings, _profile)?.Basal ?? "");
+    }
+
     // MARK: Bundle
 
     private readonly Dictionary<string, (DateTime FetchedAt, JsonNode? Data, string Json)> _bundle = new();

@@ -8,6 +8,8 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <!-- Published as one native executable; the image is built by the Dockerfile. -->
     <PublishAot>true</PublishAot>
+    <!-- StbTrueTypeSharp rasterizes glyphs through pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Version>0.10.0</Version>
   </PropertyGroup>
 
@@ -19,6 +21,11 @@
   <ItemGroup>
     <PackageReference Include="NodaTime" Version="3.3.7" />
     <PackageReference Include="Npgsql" Version="9.0.2" />
+    <PackageReference Include="StbTrueTypeSharp" Version="1.26.13" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="ICloud/Fonts/Inter-Bold-subset.ttf" LogicalName="Inter-Bold-subset.ttf" />
   </ItemGroup>
 
   <ItemGroup>

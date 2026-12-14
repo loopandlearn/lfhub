@@ -75,6 +75,10 @@ public sealed class Device
     public bool BadgeEnabled => Flag("badge");
     public bool LiveActivityEnabled => Flag("liveActivity");
     public bool AlarmsEnabled => Flag("alarms");
+    /// The hub writes the BG to the device's iCloud contact cards.
+    public bool ContactEnabled => Flag("contact");
+    /// The hub writes the BG to the calendar the device's app chose in iCloud.
+    public bool CalendarEnabled => Flag("calendar");
     /// Set once the app's build carries Apple's critical alerts entitlement.
     public bool CriticalAlerts => Flag("criticalAlerts");
     public bool Mmol => Settings["unit"] is JsonValue v && v.TryGetValue<string>(out var unit) && unit == "mmol";

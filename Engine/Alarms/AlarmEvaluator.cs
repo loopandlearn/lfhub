@@ -56,9 +56,9 @@ public sealed record AlarmTextContext(string? Direction = null, string? CgmSenso
 
 public static class AlarmEvaluator
 {
-    private const double MgdlToMmol = 1.0 / 18.01559;
-    private const int MinDisplayGlucose = 39;
-    private const int MaxDisplayGlucose = 400;
+    internal const double MgdlToMmol = 1.0 / 18.01559;
+    internal const int MinDisplayGlucose = 39;
+    internal const int MaxDisplayGlucose = 400;
 
     /// <summary>
     /// One alarm-check tick, as AlarmManager.checkAlarms does it. Pure: the
@@ -300,7 +300,7 @@ public static class AlarmEvaluator
         : mgdl.ToString(CultureInfo.InvariantCulture);
 
     /// MainViewController.bgDirectionGraphic.
-    private static string DirectionArrow(string? direction) => direction switch
+    internal static string DirectionArrow(string? direction) => direction switch
     {
         null => "",
         "Flat" => "→",

@@ -47,8 +47,8 @@ A request body is at most 256 KB; a larger one is a 413.
 | `GET /join` | A plain page for a camera that scanned an invite: open LoopFollow and scan it there. |
 | `GET /v1/me` | The device (settings, APNs state, last push, push health, alarm list state, active alarm, alarms the hub disabled, Live Activity state), the patient (name, Nightscout host, whether Dexcom is set, whether it is followed and has data) and the live stream status. Never returns keys, tokens or passwords. See below. |
 | `PUT /v1/device/apns` | `{token, environment: production\|sandbox, bundleId, teamId, keyId?, key?}`. `key` (the .p8) is kept when left out. Without `keyId`, or without `key` on first registration, the device pushes with the key of another device of the patient registered with a key of its own for the same team and bundle id, an admin device's first (`apnsKeyShared` in `/v1/me`), and follows a new key any such device sends; with no such device it is a 400. A device that sends its own key stops sharing. `token` must be hex, `bundleId` letters, digits, `.` and `-`, `teamId` and `keyId` ten upper-case letters or digits, and `key` a P-256 private key in PKCS #8 (Apple's .p8, with or without its PEM lines); anything else is a 400 and nothing is stored. Registering a push token removes any other device with the same token and bundle id, so a reinstalled app does not leave a second device alarming. |
-| `PUT /v1/device/settings` | Merge of `{badge: bool, liveActivity: bool, alarms: bool, criticalAlerts: bool, unit: mgdl\|mmol, appVersion: string, features: [string]}` (`appVersion` and each feature at most 32 characters, at most 32 features; see Compatibility); any other key, or a value of another type, is a 400. `alarms: true` is a 409 while the device has not reported every feature the hub requires (`receipts`). `alarms: true` is a 409 while the device has no alarm list that parses (upload it with `PUT /v1/device/alarms` first), or no client settings whose `timeZone` the hub knows (upload them with `PUT /v1/device/clientsettings` first), since day and night are the phone's. Answers the merged settings. |
-| `PUT /v1/device/clientsettings` | The LoopFollow settings that change what the hub builds, keyed as LoopFollow stores them (`units`, `predictionToLoad`, `downloadTreatments`, `downloadDays`, `showYesterdayLine` (the BG history then reaches one day further back, for the graph's yesterday overlay), `bgUpdateDelay`, `infoDisplayItems`, `persistentNotification`, and Speak BG's `speakBG`, `speakBGAlways`, `speakLowBG`, `speakProactiveLowBG`, `speakHighBG`, `speakFastDropDelta`, `speakLowBGLimit`, `speakHighBGLimit`, `speakLanguage`), plus the phone's `timeZone` (an IANA zone such as `Europe/Stockholm`), `decimalSeparator` and `timeFormat`. Missing or mistyped keys take LoopFollow's defaults; without a `timeZone` the hub knows, day and night and local times are taken in UTC, which the hub logs once per device that names a zone or has alarms on. |
+| `PUT /v1/device/settings` | Merge of `{badge: bool, liveActivity: bool, alarms: bool, criticalAlerts: bool, unit: mgdl\|mmol, appVersion: string, features: [string], contact: bool, calendar: bool}` (`contact` and `calendar` turn the watch face's contact photos and calendar event on; `appVersion` and each feature at most 32 characters, at most 32 features; see Compatibility); any other key, or a value of another type, is a 400. `alarms: true` is a 409 while the device has not reported every feature the hub requires (`receipts`). `alarms: true` is a 409 while the device has no alarm list that parses (upload it with `PUT /v1/device/alarms` first), or no client settings whose `timeZone` the hub knows (upload them with `PUT /v1/device/clientsettings` first), since day and night are the phone's. Answers the merged settings. |
+| `PUT /v1/device/clientsettings` | The LoopFollow settings that change what the hub builds, keyed as LoopFollow stores them (`units`, `predictionToLoad`, `downloadTreatments`, `downloadDays`, `showYesterdayLine` (the BG history then reaches one day further back, for the graph's yesterday overlay), `bgUpdateDelay`, `infoDisplayItems`, `persistentNotification`, and Speak BG's `speakBG`, `speakBGAlways`, `speakLowBG`, `speakProactiveLowBG`, `speakHighBG`, `speakFastDropDelta`, `speakLowBGLimit`, `speakHighBGLimit`, `speakLanguage`), plus the phone's `timeZone` (an IANA zone such as `Europe/Stockholm`), `decimalSeparator`, `minusSign` and `timeFormat`. For the watch face also the contact layout (`contactTrend`, `contactDelta`, `contactIOB`, their `…Target`s, `contactBackgroundColor`, `contactTextColor`, `contactColorMode`, `highLine`, `lowLine`), the calendar lines (`watchLine1`, `watchLine2`), and the computed `contactNames` (`{BG, Trend, Delta, IOB}`: the exact names of the phone's contacts), `calendarTitle` and `calendarSource` (`icloud` or `other`). Missing or mistyped keys take LoopFollow's defaults; without a `timeZone` the hub knows, day and night and local times are taken in UTC, which the hub logs once per device that names a zone or has alarms on. |
 | `PUT /v1/device/alarms` | The app's alarm export (`AlarmSettingsExport` JSON) as is: alarms plus the global alarm configuration. Snoozes, Snooze All and Mute travel this way. An alarm of a type or option the hub does not know is skipped and logged; the others keep working. An export that does not parse at all, or that holds more than 200 alarms, is a 400. The hub parses each export once, when it first checks it. |
 | `POST /v1/receipt/{token}` | No body and no device key: the token is the credential. The phone's delivery receipt for an alarm push, `token` being the push's `lfhubReceipt`. 204 when the token is known, unused and less than 30 minutes old, which uses it up; 404 for any other token; 429 (with `Retry-After`) beyond 120 receipts a minute across the hub. See Alarms. |
 | `POST /v1/device/alarm/{alarmId}/handled` | The app snoozed or acknowledged the alarm, by any of its snooze paths. See Alarms. |
@@ -57,6 +57,9 @@ A request body is at most 256 KB; a larger one is a 413.
 | `GET /v1/device/log?hours=` | The hub's recent log (default 48 hours, 1–72), for LoopFollow's Share Logs. The hub serves one family, so any of its devices reads the whole log. |
 | `GET /v1/patient/bundle` | The patient's bundle. See Bundle. |
 | `DELETE /v1/device` | Unregisters the calling device. |
+| `PUT /v1/device/icloud` | `{appleId, appPassword}`: the Apple ID (an email address, at most 254 characters) and an app-specific password (16 letters, with or without dashes) the hub uses to write the watch face (see Watch face). The hub checks them with Apple at once and answers the status of `GET /v1/device/icloud`; 422 when Apple refuses them, 502 when iCloud cannot be reached or answers unexpectedly (nothing is stored then), 400 for a malformed value, 429 (with `Retry-After`) beyond five attempts in 10 minutes per device or 20 an hour across the hub. Neither value is ever returned or logged. |
+| `GET /v1/device/icloud` | `{configured, status, statusAt, lastWriteOkAt, failingSince, contact: {cards: [{type, state, matches, removedDuplicates}]}, calendar: {state, matches}}`. `status` is `ok`, `pending`, `unauthorized`, `throttled`, `unreachable`, `needsPassword` or `noTimeZone`; a card's `state` is `ok`, `created`, `ambiguous`, `missing`, `noName` or `error`; the calendar's is `ok`, `off`, `notFound`, `ambiguous`, `notICloud` or `error`. Never carries the Apple ID, the password or any iCloud address. |
+| `DELETE /v1/device/icloud` | Marks the contact photos as out of date and removes the calendar event (within 20 seconds), then deletes the credentials. 204. |
 | `GET /v1/devices` | `{devices: [{id, name, createdAt, lastSeenAt, appVersion, lastPushOkAt, pushFailingSince, current}]}`, the patient's devices; `current` marks the calling one. |
 | `DELETE /v1/devices/{id}` | Admin only. Removes one of the patient's devices; 404 for an unknown one. |
 | `PUT /v1/devices/{id}/role` | Admin only. `{role: admin\|member}`; 409 when it would leave the patient without an admin. |
@@ -133,6 +136,7 @@ sides have reported it:
 | `roles`, `invites` | Admin and member devices, and joining with an invite. |
 | `sourceRevision` | `patient.sourceRevision` in `/v1/me`. |
 | `sharedApnsKey` | A device may register for APNs without a key of its own. |
+| `icloudContact`, `icloudCalendar` | The hub writes the watch face's contact photos and calendar event to the device's iCloud (see Watch face); a device that reports the feature sends `contact` and `calendar` with its settings. |
 
 A mismatch always ends with the app alarming by itself: the app confirms a hub only when
 `api` is 1 and the hub reports every feature the app requires, and a hub that refuses
@@ -180,6 +184,13 @@ never remove or rename them, so an older hub runs on a newer schema.
   offering hubs can thus not be probed through a hub's Nightscout URL.
 - **Logs** carry device and patient ids, alarm ids and types, and push
   statuses, never keys, tokens, passwords or glucose values. `/status` without its key says ok or fail only.
+- **iCloud credentials** (an Apple ID and an app-specific password, per device) are
+  sealed like the other secrets and are never returned or logged. The password gives
+  access to the user's iCloud contacts, calendars and mail; the hub uses it only for
+  the contacts with the phone's LoopFollow names and one event of its own in the
+  calendar the phone picked, and talks only to `contacts.icloud.com`,
+  `caldav.icloud.com` and the `pNN-` hosts they point to. The person who runs the hub
+  could still get at the password; the app says so before it is entered.
 - The hub speaks plain HTTP on port 8080; TLS is terminated in front of it.
 
 ## Readings
@@ -365,12 +376,35 @@ is retried 30 minutes after each attempt. A new activity token takes the
 ahead. A failed renewal also sets `showRenewalOverlay`. A failed update is retried after 5
 minutes; a token APNs reports gone is forgotten.
 
+## Watch face
+
+LoopFollow puts the BG into the photo of contacts named after the app (for example
+"LoopFollow - BG") and into a calendar event, so an Apple Watch complication shows it.
+While the app sleeps in hub mode, the hub does that instead for each device that has
+entered an Apple ID and app-specific password (`PUT /v1/device/icloud`), turned the part
+on (`contact`, `calendar`) and reports the feature. It writes on each new reading.
+
+- **Contacts** (CardDAV): the hub finds the contacts by the exact names the app uploads,
+  creates one that is missing, and of several with the same name keeps the newest and
+  deletes copies that hold nothing but the name and a photo (more than one left: it writes
+  none). The photo is drawn on the hub with the app's layout and colours, plus the time of
+  the reading. Twelve minutes after the reading, or when the credentials are removed, the
+  photo becomes the out-of-date image (`– –` with the time greyed). A card is written at
+  most every 4.5 minutes.
+- **Calendar** (CalDAV): one event per device, `lfhub-<device id>.ics` in the calendar whose
+  name is exactly the phone's `calendarTitle`, from the reading to 12 minutes after it, in
+  the phone's time zone. `%MINAGO%`, `%LOOP%` and `%OVERRIDE%` are empty, and so is any
+  value the hub does not have. The hub deletes the event when the reading goes stale, the
+  calendar is turned off, or the credentials are removed, and touches no other event.
+- **When Apple refuses the password** for two minutes, the hub stops writing, sets
+  `unauthorized` and sends the device one notification.
+
 ## Configuration
 
 | Variable | |
 |---|---|
 | `DatabaseConnectionstring` | Postgres. Tables live in schema `lfhub`, migrated at startup. |
-| `LFHUB_MASTER_KEY` | 32 bytes, base64. Seals Nightscout tokens, Dexcom accounts and APNs keys (AES-256-GCM). |
+| `LFHUB_MASTER_KEY` | 32 bytes, base64. Seals Nightscout tokens, Dexcom accounts, APNs keys and iCloud credentials (AES-256-GCM). |
 | `LFHUB_SETUP_TOKEN` | Root credential for `POST /v1/claim`. |
 | `LFHUB_STATUS_KEY` | Optional. Unlocks the details and `fresh` of `/status`; put it in the monitor's URL. |
 | `LFHUB_ALLOW_PRIVATE_NIGHTSCOUT` | Optional, `true` to let a Nightscout URL point at a loopback, private or link-local address, and use plain http for a loopback host. For a local test setup. |

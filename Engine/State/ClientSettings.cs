@@ -26,6 +26,12 @@ public sealed record ClientSettings
     /// "downloadDays": the BG and treatments windows and the override/temp target graph horizon.
     public int DownloadDays { get; init; } = 1;
 
+    /// The contact images' layout and the names of the cards the app writes to.
+    public LFHub.ICloud.ContactSettings Contact { get; init; } = LFHub.ICloud.ContactSettings.Default;
+
+    /// The calendar event's lines and the calendar the app chose.
+    public LFHub.ICloud.CalendarSettings Calendar { get; init; } = LFHub.ICloud.CalendarSettings.Default;
+
     /// The most days LoopFollow's graph settings offer ("Show Days Back", 1…4).
     public const int MaxDownloadDays = 4;
 
@@ -50,6 +56,9 @@ public sealed record ClientSettings
 
     /// "decimalSeparator": Locale.current.decimalSeparator, used in the basal string.
     public string DecimalSeparator { get; init; } = ".";
+
+    /// "minusSign": the locale's minus sign as NumberFormatter writes it, "-" or "−" (U+2212); used in the calendar event.
+    public string MinusSign { get; init; } = "-";
 
     /// "timeFormat": the locale's short time pattern
     /// (DateFormatter.dateFormat(fromTemplate: "jmm", ...)), used in cgmSensorState.
@@ -125,6 +134,7 @@ public sealed record ClientSettings
             TimeZone = zone,
             DecimalSeparator = Swift.Str(json, "decimalSeparator") is { Length: > 0 } sep ? sep : d.DecimalSeparator,
             TimeFormat = Swift.Str(json, "timeFormat") is { Length: > 0 } tf ? tf : d.TimeFormat,
+            MinusSign = Swift.Str(json, "minusSign") is ("-" or "\u2212") and var minus ? minus : d.MinusSign,
             PersistentNotification = StrictBool(json, "persistentNotification") ?? false,
             Speak = StrictBool(json, "speakBG") ?? d.Speak,
             SpeakAlways = StrictBool(json, "speakBGAlways") ?? d.SpeakAlways,
@@ -135,6 +145,8 @@ public sealed record ClientSettings
             SpeakLowLimit = Swift.Dbl(json["speakLowBGLimit"]) ?? d.SpeakLowLimit,
             SpeakHighLimit = Swift.Dbl(json["speakHighBGLimit"]) ?? d.SpeakHighLimit,
             SpeakLanguage = Swift.Str(json, "speakLanguage") is { Length: > 0 } lang ? lang : d.SpeakLanguage,
+            Contact = LFHub.ICloud.ContactSettings.FromJson(json),
+            Calendar = LFHub.ICloud.CalendarSettings.FromJson(json),
         };
     }
 
