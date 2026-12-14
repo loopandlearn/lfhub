@@ -11,6 +11,9 @@ public sealed record StatusResponse(string Status);
 public sealed record StatusDetailsResponse(string Status, List<string> Problems, bool Standby, int Streams, int Connected,
     int Fresh);
 public sealed record InviteResponse(string Code, DateTime ExpiresAt);
+public sealed record ModeTokenResponse(string Token);
+public sealed record ModeReportResponse(string? ModeId, bool Known, string Effective, DateTime? ReportedAt,
+    DateTime? ReceivedAt, DateTime? Since, bool Applied);
 
 public sealed record JoinableDevice(Guid Id, string Name, string Role, DateTime CreatedAt, DateTime? LastSeenAt,
     string? AppVersion);
@@ -19,6 +22,8 @@ public sealed record JoinableDevicesResponse(string? PatientName, IEnumerable<Jo
 public sealed record MeHub(string Version, int Api, string[] Features, string? Channel);
 public sealed record MeActiveAlarm(Guid AlarmId, string Title, DateTime FiredAt, DateTime LastPushAt,
     string? LastPushStatus, DateTime? DeliveredAt);
+public sealed record MeMode(string? Id, bool Known, string Effective, DateTime? ReportedAt, DateTime? ReceivedAt,
+    DateTime? Since);
 public sealed record MeLiveActivity(bool Registered, bool PushToStartRegistered, DateTime? RenewBy, bool RenewalFailed,
     DateTime? LastPushAt, string? LastPushStatus);
 public sealed record MeDevice(
@@ -38,6 +43,7 @@ public sealed record MeDevice(
     bool? LastAlarmPushOk,
     IReadOnlyList<Guid> DisabledAlarmIds,
     MeActiveAlarm? ActiveAlarm,
+    MeMode Mode,
     MeLiveActivity LiveActivity);
 public sealed record MePatient(Guid Id, string Name, string? NightscoutHost, bool Dexcom, bool Followed, bool HasData,
     int SourceRevision);
@@ -77,6 +83,9 @@ public static class HubJson
 [JsonSerializable(typeof(SourceRequest))]
 [JsonSerializable(typeof(TestAlarmRequest))]
 [JsonSerializable(typeof(LiveActivityRequest))]
+[JsonSerializable(typeof(ModeReportRequest))]
+[JsonSerializable(typeof(ModeTokenResponse))]
+[JsonSerializable(typeof(ModeReportResponse))]
 [JsonSerializable(typeof(JsonObject))]
 [JsonSerializable(typeof(StatusResponse))]
 [JsonSerializable(typeof(StatusDetailsResponse))]

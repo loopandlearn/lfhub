@@ -59,6 +59,12 @@ public sealed class Alarm
     public int? BolusCountThreshold { get; set; }
     public int? BolusWindowMinutes { get; set; }
     public int? SensorLifetimeDays { get; set; }
+    /// <summary>
+    /// The alarm's level in each alarm mode, by mode id; read only when the configuration's
+    /// mode source is Focus; a mode without an entry takes the Default entry, else repeat. Null: the
+    /// levels its clock options give (AlarmModes.ClockModeLevels).
+    /// </summary>
+    public IReadOnlyDictionary<string, AlarmModeLevel>? ModeLevels { get; set; }
 
     public Alarm Clone() => (Alarm)MemberwiseClone();
 

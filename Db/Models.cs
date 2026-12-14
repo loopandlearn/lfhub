@@ -71,6 +71,17 @@ public sealed class Device
     public DateTime? PushFailingSince { get; init; }
     /// Whether the last alarm push was accepted; null before any alarm push.
     public bool? LastAlarmPushOk { get; init; }
+    /// <summary>
+    /// The alarm mode the phone last reported (PUT /v1/mode/{token}); null for none, which is Default.
+    /// Whether the hub uses it depends on the alarm export (see AlarmModes.Resolve).
+    /// </summary>
+    public string? ModeId { get; init; }
+    /// When the phone says it took the reported mode.
+    public DateTime? ModeReportedAt { get; init; }
+    /// When the hub received the reported mode.
+    public DateTime? ModeReceivedAt { get; init; }
+    /// The report time of the report that set the held mode id; re-reports of the same id keep it.
+    public DateTime? ModeSince { get; init; }
 
     public bool BadgeEnabled => Flag("badge");
     public bool LiveActivityEnabled => Flag("liveActivity");

@@ -125,6 +125,9 @@ public sealed partial class HubEngine : BackgroundService
     public void Kick(Guid patientId, bool immediate = false) =>
         _kicks.Writer.TryWrite(new KickRequest(patientId, false, immediate));
 
+    /// Kicks waiting for the engine loop.
+    internal int PendingKicks => _kicks.Reader.Count;
+
     /// <summary>Reloads patient sources soon, e.g. after a source was changed.</summary>
     public void Reload() => _kicks.Writer.TryWrite(new KickRequest(null, false));
 
@@ -671,11 +674,19 @@ public sealed partial class HubEngine : BackgroundService
     /// <summary>Parses the app's alarm export; on failure, the reason.</summary>
     public static bool TryParseAlarms(string json,
         out (IReadOnlyList<Alarms.Alarm> Alarms, Alarms.AlarmConfiguration Config) parsed, out int skipped,
-        out string error)
+        out string error) => TryParseAlarms(json, out parsed, out skipped, out _, out error);
+
+    /// <summary>
+    /// Parses the app's alarm export; on failure, the reason. <paramref name="unknownLevels"/> counts
+    /// the mode levels this hub does not know, each read as repeat.
+    /// </summary>
+    public static bool TryParseAlarms(string json,
+        out (IReadOnlyList<Alarms.Alarm> Alarms, Alarms.AlarmConfiguration Config) parsed, out int skipped,
+        out int unknownLevels, out string error)
     {
         try
         {
-            parsed = Alarms.AlarmSettingsJson.ParseLenient(json, out skipped);
+            parsed = Alarms.AlarmSettingsJson.ParseLenient(json, out skipped, out unknownLevels);
             error = "";
             return true;
         }
@@ -683,6 +694,7 @@ public sealed partial class HubEngine : BackgroundService
         {
             parsed = default;
             skipped = 0;
+            unknownLevels = 0;
             error = $"alarm export does not parse: {ex.Message}";
             return false;
         }

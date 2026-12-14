@@ -24,22 +24,44 @@ public static class AlarmSettingsJson
     /// Parses the export, skipping alarms this hub does not understand (e.g. a type a
     /// newer LoopFollow added) so the others keep working; `skipped` says how many.
     /// </summary>
-    public static (IReadOnlyList<Alarm> Alarms, AlarmConfiguration Config) ParseLenient(string json, out int skipped)
+    public static (IReadOnlyList<Alarm> Alarms, AlarmConfiguration Config) ParseLenient(string json, out int skipped) =>
+        ParseLenient(json, out skipped, out _);
+
+    /// <summary>
+    /// As <see cref="ParseLenient(string, out int)"/>; `unknownLevels` counts the mode levels this
+    /// hub does not know, each read as <see cref="AlarmModeLevel.Repeat"/>.
+    /// </summary>
+    public static (IReadOnlyList<Alarm> Alarms, AlarmConfiguration Config) ParseLenient(string json, out int skipped,
+        out int unknownLevels)
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         var alarms = new List<Alarm>();
         skipped = 0;
+        unknownLevels = 0;
         foreach (var element in Required(root, "alarms").EnumerateArray())
         {
-            try { alarms.Add(ParseAlarm(element)); }
+            try { alarms.Add(ParseAlarm(element, ref unknownLevels)); }
             catch (JsonException) { skipped++; }
         }
         var config = ParseConfiguration(Required(root, "alarmConfiguration"));
         return (alarms, config);
     }
 
-    public static Alarm ParseAlarm(JsonElement e) => new()
+    public static Alarm ParseAlarm(JsonElement e)
+    {
+        var unknownLevels = 0;
+        return ParseAlarm(e, ref unknownLevels);
+    }
+
+    private static Alarm ParseAlarm(JsonElement e, ref int unknownLevels)
+    {
+        var alarm = ParseAlarmFields(e);
+        alarm.ModeLevels = ParseModeLevels(e, ref unknownLevels);
+        return alarm;
+    }
+
+    private static Alarm ParseAlarmFields(JsonElement e) => new()
     {
         Id = Guid.Parse(Required(e, "id").GetString()!),
         Type = AlarmTypeExtensions.FromRawValue(Required(e, "type").GetString()!)
@@ -85,7 +107,66 @@ public static class AlarmSettingsJson
         IgnoreZeroBG = Required(e, "ignoreZeroBG").GetBoolean(),
         AutoSnoozeCGMStart = Required(e, "autoSnoozeCGMStart").GetBoolean(),
         EnableVolumeButtonSnooze = Required(e, "enableVolumeButtonSnooze").GetBoolean(),
+        ModeSource = ParseModeSource(e),
+        Modes = ParseModes(e),
     };
+
+    /// <summary>
+    /// <c>modeLevels</c>, by mode id. A level this hub does not know is read as
+    /// <see cref="AlarmModeLevel.Repeat"/>, so a newer level never makes an alarm quieter;
+    /// anything but an object is no levels.
+    /// </summary>
+    private static Dictionary<string, AlarmModeLevel>? ParseModeLevels(JsonElement e, ref int unknownLevels)
+    {
+        if (Optional(e, "modeLevels") is not { ValueKind: JsonValueKind.Object } v) return null;
+        var levels = new Dictionary<string, AlarmModeLevel>();
+        foreach (var p in v.EnumerateObject())
+        {
+            AlarmModeLevel? level = p.Value.ValueKind == JsonValueKind.String
+                ? p.Value.GetString() switch
+                {
+                    "off" => AlarmModeLevel.Off,
+                    "silent" => AlarmModeLevel.Silent,
+                    "once" => AlarmModeLevel.Once,
+                    "repeat" => AlarmModeLevel.Repeat,
+                    _ => null,
+                }
+                : null;
+            if (level is null) unknownLevels++;
+            levels[p.Name] = level ?? AlarmModeLevel.Repeat;
+        }
+        return levels;
+    }
+
+    /// <c>modeSource</c>: "focus" or "clock"; anything else is left unset, which is Clock.
+    private static AlarmModeSource? ParseModeSource(JsonElement e) =>
+        Optional(e, "modeSource") is { ValueKind: JsonValueKind.String } v
+            ? v.GetString() switch
+            {
+                "focus" => AlarmModeSource.Focus,
+                "clock" => AlarmModeSource.Clock,
+                _ => null,
+            }
+            : null;
+
+    /// <c>modes</c>: a mode without a string id, or with an id seen before, is left out.
+    private static List<AlarmMode>? ParseModes(JsonElement e)
+    {
+        if (Optional(e, "modes") is not { ValueKind: JsonValueKind.Array } v) return null;
+        var modes = new List<AlarmMode>();
+        foreach (var m in v.EnumerateArray())
+        {
+            if (m.ValueKind != JsonValueKind.Object ||
+                Optional(m, "id") is not { ValueKind: JsonValueKind.String } id ||
+                id.GetString() is not { Length: > 0 } modeId ||
+                modes.Any(x => x.Id == modeId))
+                continue;
+            modes.Add(new AlarmMode(modeId,
+                Optional(m, "name") is { ValueKind: JsonValueKind.String } name ? name.GetString()! : "",
+                Optional(m, "icon") is { ValueKind: JsonValueKind.String } icon ? icon.GetString() : null));
+        }
+        return modes;
+    }
 
     /// <summary>Writes the same JSON LoopFollow's encoder writes.</summary>
     public static string Serialize(IReadOnlyList<Alarm> alarms, AlarmConfiguration config, string version)
@@ -148,6 +229,12 @@ public static class AlarmSettingsJson
         WriteNumber(w, "bolusCountThreshold", a.BolusCountThreshold);
         WriteNumber(w, "bolusWindowMinutes", a.BolusWindowMinutes);
         WriteNumber(w, "sensorLifetimeDays", a.SensorLifetimeDays);
+        if (a.ModeLevels is { } levels)
+        {
+            w.WriteStartObject("modeLevels");
+            foreach (var (mode, level) in levels) w.WriteString(mode, Raw(level));
+            w.WriteEndObject();
+        }
         w.WriteEndObject();
     }
 
@@ -164,6 +251,20 @@ public static class AlarmSettingsJson
         w.WriteBoolean("ignoreZeroBG", c.IgnoreZeroBG);
         w.WriteBoolean("autoSnoozeCGMStart", c.AutoSnoozeCGMStart);
         w.WriteBoolean("enableVolumeButtonSnooze", c.EnableVolumeButtonSnooze);
+        if (c.ModeSource is { } source) w.WriteString("modeSource", Raw(source));
+        if (c.Modes is { } modes)
+        {
+            w.WriteStartArray("modes");
+            foreach (var m in modes)
+            {
+                w.WriteStartObject();
+                w.WriteString("id", m.Id);
+                w.WriteString("name", m.Name);
+                if (m.Icon is { } icon) w.WriteString("icon", icon);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+        }
         w.WriteEndObject();
     }
 

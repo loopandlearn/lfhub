@@ -48,6 +48,8 @@ internal sealed class FakeStore(TimeProvider time) : IHubStore
         public DateTime? PushFailingSince { get; set; }
         public bool? LastAlarmPushOk { get; set; }
         public bool PushTokenGone { get; set; }
+        public string? ModeId { get; set; }
+        public DateTime? ModeReportedAt { get; set; }
 
         public AlarmState? AlarmState => AlarmStateJson is { } j ? JsonSerializer.Deserialize<AlarmState>(j) : null;
 
@@ -83,6 +85,8 @@ internal sealed class FakeStore(TimeProvider time) : IHubStore
             LastPushOkAt = LastPushOkAt,
             PushFailingSince = PushFailingSince,
             LastAlarmPushOk = LastAlarmPushOk,
+            ModeId = ModeId,
+            ModeReportedAt = ModeReportedAt,
         };
     }
 
@@ -126,6 +130,20 @@ internal sealed class FakeStore(TimeProvider time) : IHubStore
         if (pushToStartToken is { Length: > 0 }) row.LaPushToStartToken = pushToStartToken;
     }
 
+    /// <summary>
+    /// PUT /v1/mode/{token}, as HubStore.ReportModeAsync writes it: a report older than the held
+    /// one is not taken, and a change of the mode id moves the alarm revision.
+    /// </summary>
+    public bool ReportMode(Guid deviceId, string? modeId, DateTime reportedAt)
+    {
+        var row = Devices[deviceId];
+        if (row.ModeReportedAt > reportedAt) return false;
+        if (row.ModeId != modeId) row.AlarmRev++;
+        row.ModeId = modeId;
+        row.ModeReportedAt = reportedAt;
+        return true;
+    }
+
     /// POST /v1/device/alarm/{id}/handled, as HubStore.AlarmHandledAsync writes it.
     public void AlarmHandled(Guid deviceId, Guid alarmId)
     {
@@ -136,6 +154,7 @@ internal sealed class FakeStore(TimeProvider time) : IHubStore
         {
             state.CurrentAlarmId = null;
             state.CurrentAlarmTitleOverride = null;
+            state.CurrentAlarmLevel = null;
             row.AlarmStateJson = JsonSerializer.Serialize(state);
         }
     }
