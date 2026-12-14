@@ -46,8 +46,18 @@ internal sealed class EngineHarness
 
     private readonly TimeSpan _refreshDeadline;
 
+    private LFHub.ICloud.ICloudWriter? _contacts;
+
+    /// The engine with a contact writer.
+    public void UseContacts(LFHub.ICloud.ICloudWriter writer)
+    {
+        _contacts = writer;
+        Engine = NewEngine();
+    }
+
     private HubEngine NewEngine() => new(Store, Apns, Logs, Time)
     {
+        Contacts = _contacts,
         SourceHttp = new HttpClient(Nightscout),
         FollowStreams = false,
         RefreshDeadline = _refreshDeadline,

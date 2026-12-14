@@ -3,6 +3,7 @@ using LFHub.Apns;
 using LFHub.Db;
 using LFHub.Engine;
 using LFHub.Engine.State;
+using LFHub.ICloud;
 using Npgsql;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -37,10 +38,15 @@ builder.Services.AddSingleton<IHubStore>(sp => sp.GetRequiredService<HubStore>()
 builder.Services.AddSingleton(logBuffer);
 builder.Services.AddSingleton<ApnsClient>();
 builder.Services.AddSingleton<IApnsClient>(sp => sp.GetRequiredService<ApnsClient>());
+builder.Services.AddSingleton(_ => new ICloudDavClient(ICloudDavClient.Handler()));
+builder.Services.AddSingleton(sp => new ICloudWriter(sp.GetRequiredService<IHubStore>(),
+    sp.GetRequiredService<ICloudDavClient>(), sp.GetRequiredService<IApnsClient>(), sp.GetRequiredService<ILoggerFactory>(),
+    sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton(sp => new HubEngine(sp.GetRequiredService<IHubStore>(),
     sp.GetRequiredService<IApnsClient>(), sp.GetRequiredService<ILoggerFactory>(), sp.GetRequiredService<TimeProvider>())
 {
     AllowPrivateSources = allowPrivateSources,
+    Contacts = sp.GetRequiredService<ICloudWriter>(),
 });
 builder.Services.AddHostedService(sp => sp.GetRequiredService<HubEngine>());
 

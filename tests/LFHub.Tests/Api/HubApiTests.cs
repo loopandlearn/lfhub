@@ -49,6 +49,7 @@ public sealed class HubApiTests(PostgresFixture db) : IClassFixture<PostgresFixt
         builder.Services.AddSingleton<IHubStore>(store);
         builder.Services.AddSingleton(new HubLogBuffer());
         builder.Services.AddSingleton<IApnsClient>(_apns);
+        builder.Services.AddSingleton(new LFHub.ICloud.ICloudDavClient(new FakeICloud()));
         builder.Services.AddSingleton<HubEngine>();
         var app = builder.Build();
         HubApi.Map(app, SetupToken, StatusKey, allowPrivateSources);

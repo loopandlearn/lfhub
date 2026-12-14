@@ -12,6 +12,17 @@ public sealed class SlidingWindowLimiter<TKey>(int limit, TimeSpan window, TimeP
     private readonly Dictionary<TKey, Queue<DateTime>> _recent = [];
     private readonly Lock _lock = new();
 
+    /// <summary>Whether <see cref="TryTake"/> would accept a request for <paramref name="key"/> now; takes nothing.</summary>
+    public bool CanTake(TKey key)
+    {
+        lock (_lock)
+        {
+            var now = time.GetUtcNow().UtcDateTime;
+            return !_recent.TryGetValue(key, out var accepted) ||
+                   accepted.Count(at => now - at <= window) < limit;
+        }
+    }
+
     public bool TryTake(TKey key)
     {
         lock (_lock)

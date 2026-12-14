@@ -202,6 +202,17 @@ public sealed class ApnsClient : IApnsClient, IDisposable
         return SendAsync(cfg, cfg.Token, cfg.BundleId, new JsonObject { ["aps"] = aps }, "alert", "10", ct, headers);
     }
 
+    public Task<PushResult> SendNoticeAsync(ApnsConfig cfg, string title, string body, CancellationToken ct)
+    {
+        var aps = new JsonObject
+        {
+            ["alert"] = new JsonObject { ["title"] = title, ["body"] = body },
+            ["thread-id"] = "lfhub-notice",
+            ["sound"] = "default",
+        };
+        return SendAsync(cfg, cfg.Token, cfg.BundleId, new JsonObject { ["aps"] = aps }, "alert", "10", ct);
+    }
+
     /// <summary>
     /// Speak BG: a notification whose <c>lfhubSpeak</c> (the new reading and the one before
     /// it in mg/dL, the speak language and whether the app shows mmol/L) the app's notification

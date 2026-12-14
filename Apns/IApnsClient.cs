@@ -30,6 +30,9 @@ public interface IApnsClient
 
     Task<PushResult> SendLatestBgAsync(ApnsConfig cfg, string subtitle, CancellationToken ct);
 
+    /// <summary>A plain notification about the hub itself, such as iCloud refusing the device's password.</summary>
+    Task<PushResult> SendNoticeAsync(ApnsConfig cfg, string title, string body, CancellationToken ct);
+
     Task<PushResult> SendSpeakAsync(ApnsConfig cfg, string title, int current, int previous, string language,
         bool mmol, DateTime nowUtc, CancellationToken ct);
 

@@ -18,6 +18,14 @@ public interface IHubStore
     Task<bool> RecordAlarmPushAsync(Guid deviceId, Guid alarmId, DateTime firedAt, DateTime at, string status);
     Task IssueReceiptAsync(string tokenHash, Guid deviceId, Guid alarmId, DateTime firedAt, DateTime at);
 
+    Task<ICloudAccount?> ICloudAccountAsync(Guid deviceId);
+    Task<bool> SaveICloudContactAsync(Guid deviceId, long generation, string status, bool wrote,
+        IReadOnlyDictionary<string, ICloudCardState> cards, IReadOnlyDictionary<string, ICloudCardRef> refs);
+    Task<bool> MarkICloudUnauthorizedAsync(Guid deviceId, long generation);
+    Task<bool> MarkICloudNoticeSentAsync(Guid deviceId, long generation);
+    Task<bool> SaveICloudCalendarAsync(Guid deviceId, long generation, ICloudCalendarState? state, ICloudCalendarRef calendarRef,
+        bool wrote);
+
     /// <summary>
     /// Takes the lock that lets one hub instance run the engine, or null while another
     /// instance holds it. Disposing the handle releases it.

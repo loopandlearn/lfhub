@@ -7,6 +7,7 @@ using System.Threading.Channels;
 using LFHub.Apns;
 using LFHub.Db;
 using LFHub.Engine.State;
+using LFHub.ICloud;
 using LFHub.Nightscout;
 
 namespace LFHub.Engine;
@@ -106,6 +107,9 @@ public sealed partial class HubEngine : BackgroundService
     /// the other patients for long.
     /// </summary>
     internal TimeSpan RefreshDeadline { get; init; } = TimeSpan.FromSeconds(45);
+
+    /// <summary>Writes the devices' contact cards in iCloud; none, no cards are written.</summary>
+    public ICloudWriter? Contacts { get; init; }
 
     /// How often a standing-by instance tries to take the engine lock.
     internal TimeSpan EngineLockRetry { get; init; } = TimeSpan.FromSeconds(10);
@@ -242,6 +246,22 @@ public sealed partial class HubEngine : BackgroundService
     }
 
     private async Task RunAsync(IEngineLock engineLock, CancellationToken stoppingToken)
+    {
+        // The contact writer runs while the engine does, so only the instance holding the lock writes to iCloud.
+        using var writerStop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        var writer = Contacts?.RunAsync(writerStop.Token) ?? Task.CompletedTask;
+        try
+        {
+            await RunEngineAsync(engineLock, stoppingToken);
+        }
+        finally
+        {
+            await writerStop.CancelAsync();
+            await writer;
+        }
+    }
+
+    private async Task RunEngineAsync(IEngineLock engineLock, CancellationToken stoppingToken)
     {
         await ReconcileAsync();
         LastTickAt = UtcNow;
@@ -411,11 +431,52 @@ public sealed partial class HubEngine : BackgroundService
                 await GuardAsync("Badge", device.Id, () => BadgeAsync(device, rt.State.LatestReading, settings[device.Id].Mmol, ct), ct);
                 await GuardAsync("Live Activity", device.Id, () => LiveActivityAsync(device, rt.State, settings[device.Id], ct), ct);
                 await GuardAsync("Speak", device.Id, () => SpeakAsync(device, rt.State, settings[device.Id], ct), ct);
+                SubmitContacts(device, rt.State, settings[device.Id]);
             }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             _log.LogWarning("Evaluation for patient {Patient} failed: {Message}", patientId, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Hands <see cref="Contacts"/> what the device's contact cards and calendar event should
+    /// show, each when the device turned it on and its app supports it. A device whose calendar
+    /// is off, or whose app does not report the calendar feature, gets its event removed. Nothing
+    /// here waits on iCloud.
+    /// </summary>
+    private void SubmitContacts(Device device, PatientState state, ClientSettings settings)
+    {
+        try
+        {
+            if (Contacts is not { } writer) return;
+            var contact = device.ContactEnabled && device.HasFeature(LFHub.Api.HubInfo.ICloudContact);
+            var calendar = device.CalendarEnabled && device.HasFeature(LFHub.Api.HubInfo.ICloudCalendar);
+            // A device whose calendar was on, or whose app supports it, may have an event to remove.
+            var calendarGone = !calendar && (device.CalendarEnabled || device.HasFeature(LFHub.Api.HubInfo.ICloudCalendar));
+            if (!contact && !calendar && !calendarGone) return;
+            if (state.LatestWatchReading is not { } reading) return;
+            // The images and the event show the reading's local time; without the phone's zone neither is written.
+            var noZone = ClientSettings.ResolveTimeZone(device.ClientSettings) is null;
+            var cards = !contact || noZone ? [] : WatchText.Cards(reading, settings, settings.Contact, UtcNow, StaleAfter);
+            var unnamed = contact ? WatchText.Unnamed(settings.Contact) : [];
+            CalendarEntry? entry = null;
+            if (calendar && !noZone)
+            {
+                var (cob, basal) = state.CalendarValues(settings);
+                entry = CalendarText.Entry(reading, cob, basal, settings, settings.Calendar, UtcNow, StaleAfter);
+            }
+            if (cards.Count > 0 || unnamed.Count > 0 || (noZone && (contact || calendar)) || entry is not null || calendarGone)
+                writer.Submit(new ContactJob(device.Id, device.Apns, cards, reading.At, unnamed, noZone && (contact || calendar))
+                {
+                    Calendar = entry,
+                    CalendarGone = calendarGone,
+                });
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning("Contact cards for {Device} were not handed over: {Error}", device.Id, ex.GetType().Name);
         }
     }
 

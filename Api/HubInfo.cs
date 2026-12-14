@@ -25,13 +25,25 @@ public static class HubInfo
             .FirstOrDefault(a => a.Key == "Channel")?.Value;
 
     /// <summary>Features this hub provides.</summary>
-    public static readonly string[] Features = ["receipts", "speak", "bundle", "latestBg", "devices", "roles", "invites", "sourceRevision", "sharedApnsKey"];
+    public static readonly string[] Features = ["receipts", "speak", "bundle", "latestBg", "devices", "roles", "invites", "sourceRevision", "sharedApnsKey", ICloudContact, ICloudCalendar];
 
     /// <summary>The app posts a delivery receipt for every alarm push (<c>POST /v1/receipt/{token}</c>).</summary>
     public const string Receipts = "receipts";
 
     /// <summary>The app's notification service extension speaks the hub's Speak BG pushes.</summary>
     public const string Speak = "speak";
+
+    /// <summary>
+    /// The hub writes the BG to the device's contact cards in iCloud (<c>/v1/device/icloud</c>, the
+    /// <c>contact</c> setting); the app reports it when it can show the hub's iCloud state.
+    /// </summary>
+    public const string ICloudContact = "icloudContact";
+
+    /// <summary>
+    /// The hub writes the BG as an event in the iCloud calendar the device's app chose (the
+    /// <c>calendar</c> setting); the app reports it when it can show the hub's calendar state.
+    /// </summary>
+    public const string ICloudCalendar = "icloudCalendar";
 
     /// <summary>Features an app must report before the hub turns its alarms on.</summary>
     public static readonly string[] RequiredAppFeatures = [Receipts];
