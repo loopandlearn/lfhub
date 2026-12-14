@@ -40,4 +40,14 @@ public class FutureTimeTests
         Assert.Null(LoopTime("""[{"loop":{"timestamp":"2026-10-25T13:00:00Z"}}]"""));
         Assert.Equal(NowUnix - 60, LoopTime("""[{"loop":{"timestamp":"2026-10-25T11:59:00Z"}}]"""));
     }
+
+    [Fact]
+    public void LoopRecordQuery_LeavesOutDocumentsAheadOfTheTolerance()
+    {
+        var query = DeviceStatusState.LoopRecordQuery(Now);
+        Assert.Equal("2026-10-24T12:00:00.000Z", query["find[created_at][$gte]"]);
+        Assert.Equal("2026-10-25T12:05:00.000Z", query["find[created_at][$lte]"]);
+        Assert.Equal("1", query["count"]);
+    }
 }
+
