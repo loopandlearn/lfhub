@@ -58,6 +58,10 @@ public sealed record ClientSettings
     /// LoopFollow's "Persistent Notification": a "Latest BG" notification per new reading.
     public bool PersistentNotification { get; init; }
 
+    /// "contactEnabled": LoopFollow's contact trick, which an app reporting the feature
+    /// "contactImage" redraws from a quiet Latest BG push in Hub mode.
+    public bool ContactEnabled { get; init; }
+
     /// "speakBG": LoopFollow's Speak BG, which speaks a new reading that meets a speak condition.
     public bool Speak { get; init; }
 
@@ -126,6 +130,7 @@ public sealed record ClientSettings
             DecimalSeparator = Swift.Str(json, "decimalSeparator") is { Length: > 0 } sep ? sep : d.DecimalSeparator,
             TimeFormat = Swift.Str(json, "timeFormat") is { Length: > 0 } tf ? tf : d.TimeFormat,
             PersistentNotification = StrictBool(json, "persistentNotification") ?? false,
+            ContactEnabled = StrictBool(json, "contactEnabled") ?? false,
             Speak = StrictBool(json, "speakBG") ?? d.Speak,
             SpeakAlways = StrictBool(json, "speakBGAlways") ?? d.SpeakAlways,
             SpeakLow = StrictBool(json, "speakLowBG") ?? d.SpeakLow,

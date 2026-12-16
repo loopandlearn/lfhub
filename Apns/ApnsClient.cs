@@ -189,17 +189,28 @@ public sealed class ApnsClient : IApnsClient, IDisposable
     /// LoopFollow's persistent "Latest BG" notification: a plain notification
     /// with the default sound, sent once per new reading.
     /// </summary>
-    public Task<PushResult> SendLatestBgAsync(ApnsConfig cfg, string subtitle, CancellationToken ct)
+    public Task<PushResult> SendLatestBgAsync(ApnsConfig cfg, string subtitle, CancellationToken ct,
+        JsonObject? contact = null, bool quiet = false)
     {
         var aps = new JsonObject
         {
             ["alert"] = Alert("Latest BG", subtitle, null),
             ["category"] = "category",
             ["thread-id"] = "lfhub-latest-bg",
-            ["sound"] = "default",
         };
+        if (quiet)
+            aps["interruption-level"] = "passive";
+        else
+            aps["sound"] = "default";
+        var payload = new JsonObject { ["aps"] = aps };
+        // The app's notification service extension redraws the contact images with these values.
+        if (contact is not null)
+        {
+            aps["mutable-content"] = 1;
+            payload["lfhubContact"] = contact;
+        }
         var headers = new Dictionary<string, string> { ["apns-collapse-id"] = "lfhub-latest-bg" };
-        return SendAsync(cfg, cfg.Token, cfg.BundleId, new JsonObject { ["aps"] = aps }, "alert", "10", ct, headers);
+        return SendAsync(cfg, cfg.Token, cfg.BundleId, payload, "alert", "10", ct, headers);
     }
 
     /// <summary>

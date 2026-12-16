@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using LFHub.Api;
 using LFHub.Apns;
 using LFHub.Db;
@@ -229,7 +230,7 @@ public sealed partial class HubEngine
         if (send is not null)
             await DeliverAlarmAsync(device, send, ct);
 
-        if (evaluation is not null && evaluation.Fire is null && settings.PersistentNotification)
+        if (evaluation is not null && evaluation.Fire is null && (settings.PersistentNotification || ContactWanted(device, settings)))
             await LatestBgAsync(device, state, settings, now, ct);
     }
 
@@ -252,6 +253,32 @@ public sealed partial class HubEngine
             await StopRingingAsync(device, sounding, AlarmStopReason.Silenced, ct);
     }
 
+    /// <summary>The app's notification service extension redraws its BG contacts from the Latest BG push.</summary>
+    internal const string ContactImageFeature = "contactImage";
+
+    /// <summary>The app redraws its contact images from the Latest BG push and has the contact trick on.</summary>
+    private static bool ContactWanted(Device device, ClientSettings settings) =>
+        settings.ContactEnabled && device.HasFeature(ContactImageFeature);
+
+    /// <summary>
+    /// The values LoopFollow's contact images show, raw: the newest reading and the one before it
+    /// in mg/dL, when it was taken (Unix seconds), its direction and the IOB. The app formats them as it formats its own.
+    /// </summary>
+    internal static JsonObject? ContactValues(AlarmData data, string? direction)
+    {
+        var readings = data.BgReadings;
+        if (readings.Count == 0) return null;
+        var values = new JsonObject
+        {
+            ["mgdl"] = readings[^1].Sgv,
+            ["at"] = (long)(readings[^1].Date - DateTime.UnixEpoch).TotalSeconds,
+        };
+        if (readings.Count >= 2) values["previous"] = readings[^2].Sgv;
+        if (direction is not null) values["direction"] = direction;
+        if (data.Iob is { } iob) values["iob"] = iob;
+        return values;
+    }
+
     /// <summary>
     /// The persistent "Latest BG" notification, sent once per new reading when no
     /// alarm fired, as AlarmManager.checkAlarms does it.
@@ -264,8 +291,12 @@ public sealed partial class HubEngine
         if (state.BuildAlarmData(settings, now) is not { } data) return;
 
         _latestBgNotified[device.Id] = reading.At;
+        // Sent for the contact images alone (Persistent Notification off), it comes quietly: no
+        // sound, no buzz on the watch, no lit screen.
         var result = await _apns.SendLatestBgAsync(device.Apns!,
-            AlarmEvaluator.Subtitle(data, settings.Mmol, state.LatestDirection), ct);
+            AlarmEvaluator.Subtitle(data, settings.Mmol, state.LatestDirection), ct,
+            device.HasFeature(ContactImageFeature) ? ContactValues(data, state.LatestDirection) : null,
+            quiet: !settings.PersistentNotification);
         await TrackPushAsync(device.Id, result, PushKind.Device);
         if (!result.Delivered)
             _log.LogWarning("Latest BG notification to {Device} failed: {Status}", device.Id, result.Status);
