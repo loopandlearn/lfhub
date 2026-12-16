@@ -713,6 +713,47 @@ public sealed class HubApiTests(PostgresFixture db) : IClassFixture<PostgresFixt
     }
 
     [Fact]
+    public async Task JointSnooze_SnoozesTheJointAlarmsOfTheTypeForEveryoneUntilEnded()
+    {
+        var (_, key) = await DeviceAsync();
+        var joint = Alarm.Create(AlarmType.Low);
+        joint.Joint = true;
+        var own = Alarm.Create(AlarmType.High);
+        Assert.Equal(HttpStatusCode.NoContent, (await SendAsync(HttpMethod.Put, "/v1/device/alarms", key,
+            AlarmSettingsJson.Serialize([joint, own], new AlarmConfiguration(), "test"))).StatusCode);
+        var now = _time.GetUtcNow();
+
+        async Task<HttpStatusCode> SnoozeAsync(Guid alarmId, object body) =>
+            (await SendAsync(HttpMethod.Post, $"/v1/device/alarm/{alarmId}/jointsnooze", key, body)).StatusCode;
+        async Task<JsonArray> JointSnoozesAsync() =>
+            (await (await SendAsync(HttpMethod.Get, "/v1/me", key)).Content.ReadFromJsonAsync<JsonObject>(Ct))!
+            ["patient"]!["jointSnoozes"]!.AsArray();
+
+        Assert.Equal(HttpStatusCode.NotFound, await SnoozeAsync(Guid.NewGuid(), new { until = now.AddMinutes(30) }));
+        Assert.Equal(HttpStatusCode.Conflict, await SnoozeAsync(own.Id, new { until = now.AddMinutes(30) }));
+        Assert.Equal(HttpStatusCode.BadRequest, await SnoozeAsync(joint.Id, new { until = now.AddMinutes(-1) }));
+        Assert.Equal(HttpStatusCode.BadRequest, await SnoozeAsync(joint.Id, new { until = now.AddDays(31) }));
+        Assert.Empty(await JointSnoozesAsync());
+
+        // An acknowledge keeps no snooze.
+        Assert.Equal(HttpStatusCode.NoContent, await SnoozeAsync(joint.Id, new { until = (DateTimeOffset?)null }));
+        Assert.Empty(await JointSnoozesAsync());
+
+        Assert.Equal(HttpStatusCode.NoContent, await SnoozeAsync(joint.Id, new { until = now.AddMinutes(30).ToOffset(TimeSpan.FromHours(1)) }));
+        var snooze = Assert.Single(await JointSnoozesAsync())!;
+        Assert.Equal(AlarmType.Low.RawValue(), snooze["type"]!.GetValue<string>());
+        Assert.Equal(now.AddMinutes(30).UtcDateTime, snooze["until"]!.GetValue<DateTime>().ToUniversalTime());
+        Assert.Equal("Test phone", snooze["by"]!.GetValue<string>());
+        Assert.Contains(HubInfo.JointSnooze, HubInfo.Features);
+
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await SendAsync(HttpMethod.Delete, $"/v1/device/alarm/{Guid.NewGuid()}/jointsnooze", key)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await SendAsync(HttpMethod.Delete, $"/v1/device/alarm/{joint.Id}/jointsnooze", key)).StatusCode);
+        Assert.Empty(await JointSnoozesAsync());
+    }
+
+    [Fact]
     public async Task Receipt_IsSingleUseAndAnswers404ForAnythingElse()
     {
         var (_, key) = await DeviceAsync();

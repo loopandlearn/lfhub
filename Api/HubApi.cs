@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using LFHub.Db;
 using LFHub.Engine;
+using LFHub.Engine.Alarms;
 using LFHub.Engine.State;
 using LFHub.Nightscout;
 
@@ -30,6 +31,8 @@ public sealed record TestAlarmRequest(string? Title, string? Sound, int? DelaySe
 /// <param name="ActivityToken">Null leaves it as stored; empty means the activity is gone.</param>
 /// <param name="RenewBy">The activity's renewal deadline, Unix seconds.</param>
 public sealed record LiveActivityRequest(string? ActivityToken, string? PushToStartToken, double? RenewBy);
+/// <param name="Until">The end of the snooze, with its offset; null acknowledges.</param>
+public sealed record JointSnoozeRequest(DateTimeOffset? Until);
 
 public static partial class HubApi
 {
@@ -247,6 +250,7 @@ public static partial class HubApi
             var patient = await store.GetPatientAsync(device.PatientId);
             var live = engine.Status(device.PatientId);
             var alarmCount = engine.AlarmExport(device)?.Alarms.Count;
+            var jointSnoozes = await store.JointSnoozesAsync(device.PatientId, time.GetUtcNow().UtcDateTime);
             return Results.Ok(new MeResponse(
                 new MeHub(HubInfo.Version, HubInfo.Api, HubInfo.Features, HubInfo.Channel),
                 new MeDevice(
@@ -282,7 +286,8 @@ public static partial class HubApi
                     Dexcom: patient.Dexcom is not null,
                     Followed: live is not null,
                     HasData: live?.LastReadingAt is not null,
-                    patient.SourceRevision),
+                    patient.SourceRevision,
+                    jointSnoozes.Select(j => new MeJointSnooze(j.AlarmType, j.Until, j.ByName, j.At)).ToList()),
                 new MeLive(
                     Connected: live?.Connected ?? false,
                     live?.LastReadingAt,
@@ -433,6 +438,39 @@ public static partial class HubApi
             await store.AlarmHandledAsync(device.Id, alarmId);
             engine.AlarmHandled(device.Id, alarmId);
             log.LogInformation("Alarm {Alarm} handled on {Device}", alarmId, device.Id);
+            engine.Kick(device.PatientId, immediate: true);
+            return Results.NoContent();
+        });
+
+        // A joint alarm snoozed (until in the future) or acknowledged (until null) for everyone on the
+        // calling device. See Joint alarms in the README.
+        v1.MapPost("/device/alarm/{alarmId:guid}/jointsnooze", async (Guid alarmId, JointSnoozeRequest req,
+            HttpContext ctx, HubStore store, HubEngine engine, ILogger<HubEngine> log) =>
+        {
+            if (await Authenticate(ctx, store) is not { } device) return Results.Unauthorized();
+            if (engine.AlarmExport(device)?.Alarms.FirstOrDefault(a => a.Id == alarmId) is not { } alarm)
+                return Results.Problem("the alarm is not in this device's alarm list", statusCode: 404);
+            if (!alarm.Joint) return Results.Problem("the alarm is not joint", statusCode: 409);
+            var now = time.GetUtcNow().UtcDateTime;
+            var until = req.Until?.UtcDateTime;
+            if (until is { } end && (end <= now || end > now + MaxJointSnooze))
+                return Results.Problem($"until must be in the future, at most {MaxJointSnooze.TotalDays:0} days ahead",
+                    statusCode: 400);
+            log.LogInformation("Joint {Type} alarms {Action} for everyone on {Device}", alarm.Type.RawValue(),
+                until is { } u ? $"snoozed until {u:HH:mm}Z" : "acknowledged", device.Id);
+            await engine.JointSnoozeAsync(device, alarm.Type, until);
+            return Results.NoContent();
+        });
+
+        // Ends the joint snooze of the alarm's type, so the joint alarms of that type sound again on every phone.
+        v1.MapDelete("/device/alarm/{alarmId:guid}/jointsnooze", async (Guid alarmId, HttpContext ctx, HubStore store,
+            HubEngine engine, ILogger<HubEngine> log) =>
+        {
+            if (await Authenticate(ctx, store) is not { } device) return Results.Unauthorized();
+            if (engine.AlarmExport(device)?.Alarms.FirstOrDefault(a => a.Id == alarmId) is not { } alarm)
+                return Results.Problem("the alarm is not in this device's alarm list", statusCode: 404);
+            if (await store.EndJointSnoozeAsync(device.PatientId, alarm.Type.RawValue()))
+                log.LogInformation("Joint snooze of {Type} alarms ended on {Device}", alarm.Type.RawValue(), device.Id);
             engine.Kick(device.PatientId, immediate: true);
             return Results.NoContent();
         });
@@ -689,6 +727,9 @@ public static partial class HubApi
 
     /// The most alarms an export may hold; LoopFollow has some 25 alarm types.
     private const int MaxAlarms = 200;
+
+    /// How far ahead a joint snooze may end.
+    private static readonly TimeSpan MaxJointSnooze = TimeSpan.FromDays(30);
 
     /// An APNs device token: hex, 32 bytes today, and Apple allows it to grow.
     [GeneratedRegex("^[0-9A-Fa-f]{1,200}\\z")]

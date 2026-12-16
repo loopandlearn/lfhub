@@ -61,7 +61,8 @@ public sealed partial class HubEngine
     /// Records that the app snoozed or acknowledged <paramref name="alarmId"/> on the device.
     public void AlarmHandled(Guid deviceId, Guid alarmId) => _handledAt[(deviceId, alarmId)] = UtcNow;
     /// Stops APNs did not accept, by device and alarm, with when the first was tried.
-    private readonly ConcurrentDictionary<(Guid Device, Guid Alarm), (ActiveAlarm Alarm, AlarmStopReason Reason, DateTime Since)>
+    private readonly ConcurrentDictionary<(Guid Device, Guid Alarm),
+            (ActiveAlarm Alarm, AlarmStopReason Reason, DateTime Since, string? Subtitle)>
         _failedStops = new();
 
     /// How long a stop APNs did not accept is tried again, at each of the device's checks.
@@ -119,11 +120,19 @@ public sealed partial class HubEngine
         if (AlarmExport(device) is not { } export) return;
         _lastAlarmCheck[device.Id] = now;
 
+        // Read after the device: a joint snooze moves the alarm revision of each of the patient's
+        // devices, so a check that read the device before it does not save its outcome.
+        var joint = export.Alarms.Any(a => a.Joint)
+            ? await JointSnoozesAsync(device.PatientId, now)
+            : new Dictionary<AlarmType, JointSnooze>();
         var config = export.Config.Clone();
         var alarms = export.Alarms.Select(a =>
         {
             var copy = a.Clone();
             if (device.HubDisabledAlarms.Contains(copy.Id)) copy.IsEnabled = false;
+            // A joint alarm snoozed for everyone is snoozed here too, until the later of the two snoozes.
+            if (copy.Joint && joint.TryGetValue(copy.Type, out var shared) && !(copy.SnoozedUntil >= shared.Until))
+                copy.SnoozedUntil = shared.Until;
             if (_handledAt.TryGetValue((device.Id, copy.Id), out var handled))
             {
                 var graceEnd = handled + HandledGrace;
@@ -231,6 +240,58 @@ public sealed partial class HubEngine
 
         if (evaluation is not null && evaluation.Fire is null && settings.PersistentNotification)
             await LatestBgAsync(device, state, settings, now, ct);
+    }
+
+    /// <summary>
+    /// A joint alarm of <paramref name="type"/> was snoozed for everyone on <paramref name="by"/> until
+    /// <paramref name="until"/>, or acknowledged for everyone (null). A snooze is kept for the type, so the
+    /// joint alarms of that type stay silent on every phone of the patient until it ends. On each phone where
+    /// a joint alarm of that type sounds, it counts as handled, as <c>POST /v1/device/alarm/{id}/handled</c>
+    /// makes it, and on every phone but <paramref name="by"/> its system alarm is stopped with a stop push
+    /// whose subtitle says who did it. The patient's alarms are then checked at once.
+    /// </summary>
+    public async Task JointSnoozeAsync(Device by, AlarmType type, DateTime? until)
+    {
+        if (until is { } end)
+            await _store.SetJointSnoozeAsync(by.PatientId, new JointSnooze(type.RawValue(), end, by.Id, by.Name, UtcNow));
+        foreach (var device in await _store.DevicesForPatientAsync(by.PatientId))
+        {
+            if (device.ActiveAlarm is not { } sounding ||
+                AlarmExport(device)?.Alarms.FirstOrDefault(a => a.Id == sounding.AlarmId) is not { Joint: true } alarm ||
+                alarm.Type != type)
+                continue;
+            await _store.AlarmHandledAsync(device.Id, sounding.AlarmId);
+            AlarmHandled(device.Id, sounding.AlarmId);
+            _log.LogInformation("Alarm {Alarm} on {Device} {Action} for everyone on {By}", sounding.AlarmId, device.Id,
+                until is null ? "acknowledged" : "snoozed", by.Id);
+            if (device.Id != by.Id && sounding.Ring && device.Apns is not null)
+                await StopRingingAsync(device, sounding, AlarmStopReason.Silenced, CancellationToken.None,
+                    JointStopSubtitle(device, by.Name, until));
+        }
+        Kick(by.PatientId, immediate: true);
+    }
+
+    /// <summary>
+    /// The subtitle of the stop push for a joint alarm snoozed or acknowledged for everyone on another
+    /// phone: "Snoozed by Daniel's iPhone until 12:30" in the receiving phone's time zone and time
+    /// format, or "Acknowledged by Daniel's iPhone".
+    /// </summary>
+    internal static string JointStopSubtitle(Device device, string byName, DateTime? until)
+    {
+        if (until is not { } end) return $"Acknowledged by {byName}";
+        var settings = ClientSettings.FromJson(device.ClientSettings);
+        var local = TimeZoneInfo.ConvertTimeFromUtc(end, settings.TimeZone);
+        return $"Snoozed by {byName} until {Swift.FormatTime(local, settings.TimeFormat)}";
+    }
+
+    /// <summary>The patient's joint snoozes that have not ended, by alarm type; one of a type this hub does not know is left out.</summary>
+    internal async Task<Dictionary<AlarmType, JointSnooze>> JointSnoozesAsync(Guid patientId, DateTime now)
+    {
+        var byType = new Dictionary<AlarmType, JointSnooze>();
+        foreach (var snooze in await _store.JointSnoozesAsync(patientId, now))
+            if (AlarmTypeExtensions.FromRawValue(snooze.AlarmType) is { } type)
+                byType[type] = snooze;
+        return byType;
     }
 
     /// <summary>
@@ -401,9 +462,11 @@ public sealed partial class HubEngine
     /// Stops the system alarm still ringing on the phone; the notification service
     /// extension acts on the push.
     /// </summary>
-    private async Task StopRingingAsync(Device device, ActiveAlarm alarm, AlarmStopReason reason, CancellationToken ct)
+    /// <param name="subtitle">In place of the alarm's own subtitle: who snoozed a joint alarm for everyone.</param>
+    private async Task StopRingingAsync(Device device, ActiveAlarm alarm, AlarmStopReason reason, CancellationToken ct,
+        string? subtitle = null)
     {
-        var result = await _apns.SendAlarmStopAsync(device.Apns!, alarm.AlarmId, alarm.Title, alarm.Subtitle,
+        var result = await _apns.SendAlarmStopAsync(device.Apns!, alarm.AlarmId, alarm.Title, subtitle ?? alarm.Subtitle,
             alarm.Body, reason, ct);
         await TrackPushAsync(device.Id, result, PushKind.Device);
         if (result.Delivered)
@@ -412,8 +475,8 @@ public sealed partial class HubEngine
             return;
         }
         _log.LogWarning("Alarm {Alarm} stop to {Device} failed: {Status}", alarm.AlarmId, device.Id, result.Status);
-        _failedStops.AddOrUpdate((device.Id, alarm.AlarmId), (alarm, reason, UtcNow),
-            (_, earlier) => earlier with { Alarm = alarm, Reason = reason });
+        _failedStops.AddOrUpdate((device.Id, alarm.AlarmId), (alarm, reason, UtcNow, subtitle),
+            (_, earlier) => earlier with { Alarm = alarm, Reason = reason, Subtitle = subtitle });
     }
 
     /// <summary>
@@ -432,7 +495,7 @@ public sealed partial class HubEngine
                 _failedStops.TryRemove(key, out _);
                 continue;
             }
-            await StopRingingAsync(device, failed.Alarm, failed.Reason, ct);
+            await StopRingingAsync(device, failed.Alarm, failed.Reason, ct, failed.Subtitle);
         }
     }
 

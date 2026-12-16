@@ -39,8 +39,11 @@ public sealed record MeDevice(
     IReadOnlyList<Guid> DisabledAlarmIds,
     MeActiveAlarm? ActiveAlarm,
     MeLiveActivity LiveActivity);
+/// <param name="Type">The alarm type's raw value ("Low BG Alert").</param>
+/// <param name="By">The name of the device it was snoozed on, as it was then.</param>
+public sealed record MeJointSnooze(string Type, DateTime Until, string By, DateTime At);
 public sealed record MePatient(Guid Id, string Name, string? NightscoutHost, bool Dexcom, bool Followed, bool HasData,
-    int SourceRevision);
+    int SourceRevision, IReadOnlyList<MeJointSnooze> JointSnoozes);
 public sealed record MeLive(bool Connected, DateTime? LastReadingAt, int StaleAfterSeconds);
 public sealed record MeResponse(MeHub Hub, MeDevice Device, MePatient Patient, MeLive Live, DateTime ServerTime);
 
@@ -77,6 +80,7 @@ public static class HubJson
 [JsonSerializable(typeof(SourceRequest))]
 [JsonSerializable(typeof(TestAlarmRequest))]
 [JsonSerializable(typeof(LiveActivityRequest))]
+[JsonSerializable(typeof(JointSnoozeRequest))]
 [JsonSerializable(typeof(JsonObject))]
 [JsonSerializable(typeof(StatusResponse))]
 [JsonSerializable(typeof(StatusDetailsResponse))]

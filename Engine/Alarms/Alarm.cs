@@ -59,6 +59,11 @@ public sealed class Alarm
     public int? BolusCountThreshold { get; set; }
     public int? BolusWindowMinutes { get; set; }
     public int? SensorLifetimeDays { get; set; }
+    /// <summary>
+    /// The user marked the alarm joint: snoozing it for everyone on one phone also snoozes the
+    /// joint alarms of its type on the patient's other phones (see the joint snooze in the README).
+    /// </summary>
+    public bool Joint { get; set; }
 
     public Alarm Clone() => (Alarm)MemberwiseClone();
 

@@ -178,6 +178,19 @@ public class AlarmSettingsJsonTests
     }
 
     [Fact]
+    public void Joint_IsReadAndWrittenOnlyForAJointAlarm()
+    {
+        var node = JsonNode.Parse(Export)!;
+        node["alarms"]![3]!["joint"] = true;
+        var (alarms, cfg) = AlarmSettingsJson.Parse(node.ToJsonString());
+        Assert.Equal([3], alarms.Select((a, i) => (a, i)).Where(x => x.a.Joint).Select(x => x.i));
+
+        var written = JsonNode.Parse(AlarmSettingsJson.Serialize(alarms, cfg, "x"))!["alarms"]!.AsArray();
+        Assert.True(written[3]!["joint"]!.GetValue<bool>());
+        Assert.All(written.Where((_, i) => i != 3), a => Assert.Null(a!["joint"]));
+    }
+
+    [Fact]
     public void ReferenceSeconds_RoundTrip()
     {
         var t = new DateTime(2026, 10, 24, 12, 0, 0, 125, DateTimeKind.Utc);

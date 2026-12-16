@@ -122,6 +122,18 @@ public sealed class HubStore : IHubStore
             expires_at  TIMESTAMPTZ NOT NULL
         );
         """,
+        // The patient's joint alarms of one type, snoozed for everyone (see JointSnooze).
+        """
+        CREATE TABLE lfhub.joint_snoozes (
+            patient_id  UUID NOT NULL REFERENCES lfhub.patients(id) ON DELETE CASCADE,
+            alarm_type  TEXT NOT NULL,
+            until       TIMESTAMPTZ NOT NULL,
+            by_device   UUID REFERENCES lfhub.devices(id) ON DELETE SET NULL,
+            by_name     TEXT NOT NULL,
+            at          TIMESTAMPTZ NOT NULL,
+            PRIMARY KEY (patient_id, alarm_type)
+        );
+        """,
     ];
 
     /// <summary>The schema version a migrated database is at.</summary>
@@ -594,6 +606,63 @@ public sealed class HubStore : IHubStore
         cmd.Parameters.AddWithValue("a", alarmId.ToString());
         cmd.Parameters.AddWithValue("id", deviceId);
         await cmd.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>The patient's joint snoozes that have not ended by <paramref name="now"/>.</summary>
+    public async Task<List<JointSnooze>> JointSnoozesAsync(Guid patientId, DateTime now)
+    {
+        var list = new List<JointSnooze>();
+        await using var cmd = _ds.CreateCommand(
+            """
+            SELECT alarm_type, until, by_device, by_name, at FROM lfhub.joint_snoozes
+            WHERE patient_id = @p AND until > @now ORDER BY alarm_type
+            """);
+        cmd.Parameters.AddWithValue("p", patientId);
+        cmd.Parameters.Add(new NpgsqlParameter("now", NpgsqlDbType.TimestampTz) { Value = now });
+        await using var r = await cmd.ExecuteReaderAsync();
+        while (await r.ReadAsync())
+            list.Add(new JointSnooze(r.GetString(0), r.GetDateTime(1), r.IsDBNull(2) ? null : r.GetGuid(2),
+                r.GetString(3), r.GetDateTime(4)));
+        return list;
+    }
+
+    /// <summary>
+    /// Snoozes the patient's joint alarms of the snooze's type for everyone, in place of any
+    /// joint snooze of that type, and removes the patient's joint snoozes that have ended. Moves
+    /// the alarm revision of every device of the patient in the same statement, so an alarm check
+    /// that read a device before this does not write its outcome or send anything.
+    /// </summary>
+    public async Task SetJointSnoozeAsync(Guid patientId, JointSnooze snooze)
+    {
+        await using var cmd = _ds.CreateCommand(
+            """
+            WITH ended AS (
+                DELETE FROM lfhub.joint_snoozes WHERE patient_id = @p AND alarm_type <> @t AND until <= @at
+            ), snoozed AS (
+                INSERT INTO lfhub.joint_snoozes (patient_id, alarm_type, until, by_device, by_name, at)
+                VALUES (@p, @t, @u, @d, @n, @at)
+                ON CONFLICT (patient_id, alarm_type) DO UPDATE SET
+                    until = excluded.until, by_device = excluded.by_device, by_name = excluded.by_name, at = excluded.at
+            )
+            UPDATE lfhub.devices SET alarm_rev = alarm_rev + 1 WHERE patient_id = @p
+            """);
+        cmd.Parameters.AddWithValue("p", patientId);
+        cmd.Parameters.AddWithValue("t", snooze.AlarmType);
+        cmd.Parameters.Add(new NpgsqlParameter("u", NpgsqlDbType.TimestampTz) { Value = snooze.Until });
+        cmd.Parameters.Add(new NpgsqlParameter("d", NpgsqlDbType.Uuid) { Value = (object?)snooze.ByDeviceId ?? DBNull.Value });
+        cmd.Parameters.AddWithValue("n", snooze.ByName);
+        cmd.Parameters.Add(new NpgsqlParameter("at", NpgsqlDbType.TimestampTz) { Value = snooze.At });
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>Ends the joint snooze of the type, if any; true when there was one.</summary>
+    public async Task<bool> EndJointSnoozeAsync(Guid patientId, string alarmType)
+    {
+        await using var cmd = _ds.CreateCommand(
+            "DELETE FROM lfhub.joint_snoozes WHERE patient_id = @p AND alarm_type = @t");
+        cmd.Parameters.AddWithValue("p", patientId);
+        cmd.Parameters.AddWithValue("t", alarmType);
+        return await cmd.ExecuteNonQueryAsync() > 0;
     }
 
     public async Task RecordPushAsync(Guid deviceId, int? badge, string status, bool delivered)

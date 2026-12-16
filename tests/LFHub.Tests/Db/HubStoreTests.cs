@@ -204,6 +204,36 @@ public class HubStoreTests(PostgresFixture db) : IClassFixture<PostgresFixture>
     }
 
     [Fact]
+    public async Task JointSnooze_IsKeptByTypeMovesEveryAlarmRevisionAndEnds()
+    {
+        var (store, patientId, deviceId, _) = await DeviceAsync();
+        var (otherId, _) = await store.CreateDeviceAsync(patientId, "Other phone", Roles.Member);
+        var revs = (await ReadAsync(store, patientId, deviceId)).AlarmRev;
+        var otherRevs = (await ReadAsync(store, patientId, otherId)).AlarmRev;
+        var at = Deadline.AddHours(-1);
+        var low = new JointSnooze("Low BG Alert", at.AddMinutes(30), deviceId, "Test phone", at);
+        var high = new JointSnooze("High BG Alert", at.AddMinutes(5), deviceId, "Test phone", at);
+
+        await store.SetJointSnoozeAsync(patientId, low);
+        await store.SetJointSnoozeAsync(patientId, high);
+        Assert.Equal(revs + 2, (await ReadAsync(store, patientId, deviceId)).AlarmRev);
+        Assert.Equal(otherRevs + 2, (await ReadAsync(store, patientId, otherId)).AlarmRev);
+        Assert.Equal([high, low], await store.JointSnoozesAsync(patientId, at));
+        Assert.Equal([low], await store.JointSnoozesAsync(patientId, at.AddMinutes(5)));
+
+        // A new snooze of a type takes the place of the old one; ended ones of other types go.
+        var again = new JointSnooze("Low BG Alert", at.AddMinutes(45), otherId, "Other phone", at.AddMinutes(10));
+        await store.SetJointSnoozeAsync(patientId, again);
+        Assert.Equal([again], await store.JointSnoozesAsync(patientId, at));
+        Assert.Equal(1L, await db.ScalarAsync<long>("SELECT count(*) FROM lfhub.joint_snoozes WHERE patient_id = @p",
+            ("p", patientId)));
+
+        Assert.True(await store.EndJointSnoozeAsync(patientId, "Low BG Alert"));
+        Assert.False(await store.EndJointSnoozeAsync(patientId, "Low BG Alert"));
+        Assert.Empty(await store.JointSnoozesAsync(patientId, at));
+    }
+
+    [Fact]
     public async Task AlarmHandled_WithoutStoredStateIsHarmless()
     {
         var (store, patientId, deviceId, _) = await DeviceAsync();

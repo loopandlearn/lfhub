@@ -70,6 +70,7 @@ public static class AlarmSettingsJson
         BolusCountThreshold = Int(e, "bolusCountThreshold"),
         BolusWindowMinutes = Int(e, "bolusWindowMinutes"),
         SensorLifetimeDays = Int(e, "sensorLifetimeDays"),
+        Joint = Bool(e, "joint") ?? false,
     };
 
     /// AlarmConfiguration uses the synthesized Codable: every non-optional key is required.
@@ -148,6 +149,8 @@ public static class AlarmSettingsJson
         WriteNumber(w, "bolusCountThreshold", a.BolusCountThreshold);
         WriteNumber(w, "bolusWindowMinutes", a.BolusWindowMinutes);
         WriteNumber(w, "sensorLifetimeDays", a.SensorLifetimeDays);
+        // LoopFollow writes the key only for a joint alarm.
+        if (a.Joint) w.WriteBoolean("joint", true);
         w.WriteEndObject();
     }
 

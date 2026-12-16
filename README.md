@@ -52,6 +52,8 @@ A request body is at most 256 KB; a larger one is a 413.
 | `PUT /v1/device/alarms` | The app's alarm export (`AlarmSettingsExport` JSON) as is: alarms plus the global alarm configuration. Snoozes, Snooze All and Mute travel this way. An alarm of a type or option the hub does not know is skipped and logged; the others keep working. An export that does not parse at all, or that holds more than 200 alarms, is a 400. The hub parses each export once, when it first checks it. |
 | `POST /v1/receipt/{token}` | No body and no device key: the token is the credential. The phone's delivery receipt for an alarm push, `token` being the push's `lfhubReceipt`. 204 when the token is known, unused and less than 30 minutes old, which uses it up; 404 for any other token; 429 (with `Retry-After`) beyond 120 receipts a minute across the hub. See Alarms. |
 | `POST /v1/device/alarm/{alarmId}/handled` | The app snoozed or acknowledged the alarm, by any of its snooze paths. See Alarms. |
+| `POST /v1/device/alarm/{alarmId}/jointsnooze` | `{until}`: the user snoozed a joint alarm for everyone until `until` (ISO 8601 with its offset, in the future and at most 30 days ahead), or acknowledged it for everyone (`until` null). 404 when the alarm is not in the device's alarm list, 409 when it is not joint, 400 for any other `until`. See Joint alarms. |
+| `DELETE /v1/device/alarm/{alarmId}/jointsnooze` | Ends the joint snooze of the alarm's type, so the joint alarms of that type sound again on every phone. 404 when the alarm is not in the device's alarm list. |
 | `PUT /v1/device/liveactivity` | `{activityToken?, pushToStartToken?, renewBy?}` as the app knows them. A null field is left as stored; an empty `activityToken` means the activity is gone. `renewBy` (Unix seconds) is taken only together with a new activity token. |
 | `POST /v1/device/testalarm` | `{title?, sound?, delaySeconds?}`. Sends one alarm push to the calling device, outside the alarm engine, so the user can check that an alarm rings through silent mode. With `delaySeconds` (at most 120) it answers 202 at once and sends later, so the phone can be locked first; otherwise 204, or 502 with APNs' answer. 409 without an APNs registration. One a minute per device; 429 (with `Retry-After`) otherwise. |
 | `GET /v1/device/log?hours=` | The hub's recent log (default 48 hours, 1–72), for LoopFollow's Share Logs. The hub serves one family, so any of its devices reads the whole log. |
@@ -84,7 +86,11 @@ A request body is at most 256 KB; a larger one is a 413.
     } | null,
     ...
   },
-  "patient": { "followed": true, "hasData": true, ... },
+  "patient": {
+    "followed": true, "hasData": true,
+    "jointSnoozes": [{"type": "Low BG Alert", "until": "…", "by": "Daniel's iPhone", "at": "…"}],
+    ...
+  },
   ...
 }
 ```
@@ -107,6 +113,8 @@ A request body is at most 256 KB; a larger one is a 413.
   the phone's first delivery receipt for it arrived (null until then).
 - `followed`: the engine follows the patient; `hasData`: the hub has a latest
   reading for it.
+- `jointSnoozes`: the patient's joint snoozes that have not ended: the alarm type, when
+  the snooze ends, the name of the device it was snoozed on (as it was then) and when.
 
 ## Compatibility
 
@@ -133,6 +141,7 @@ sides have reported it:
 | `roles`, `invites` | Admin and member devices, and joining with an invite. |
 | `sourceRevision` | `patient.sourceRevision` in `/v1/me`. |
 | `sharedApnsKey` | A device may register for APNs without a key of its own. |
+| `jointSnooze` | Joint alarms: the `joint` flag on an alarm, `/v1/device/alarm/{id}/jointsnooze` and `patient.jointSnoozes` in `/v1/me`. Provided by the hub; the app offers joint alarms only once the hub reports it. |
 
 A mismatch always ends with the app alarming by itself: the app confirms a hub only when
 `api` is 1 and the hub reports every feature the app requires, and a hub that refuses
@@ -297,6 +306,31 @@ Not everything in the app's alarm settings applies to the hub's alarms:
   as it is: when Night Start is earlier in the day than Day Start, every time counts
   as night, so a Day-only alarm never fires and a Night-only alarm fires at any hour.
   The day/night choice of sound and repeat handles such a night as intended.
+
+**Joint alarms**: the user can mark an alarm joint in LoopFollow (`"joint": true` in its
+export; the key is left out otherwise). Tapping Snooze on a sounding joint alarm snoozes it on
+that phone only, as for any alarm; holding the button down snoozes it for everyone, with
+`POST /v1/device/alarm/{id}/jointsnooze`. A joint alarm matches the joint alarms of the same
+type on the patient's other phones: each phone keeps its own thresholds and sound, and an
+alarm that is not joint is never touched.
+
+- **Snooze for everyone** (`until` in the future): the hub keeps the snooze for the alarm's
+  type, in place of any earlier one of that type, and on every phone each joint alarm of that
+  type counts as snoozed until the later of it and the alarm's own snooze. The phones' own
+  alarm lists are not changed.
+- On each phone where a joint alarm of that type sounds, it counts as handled, as `handled`
+  makes it. Every such phone other than the caller gets a stop push with the alarm's own
+  title and the subtitle `Snoozed by <device name> until <HH:mm>` (the receiving phone's
+  time zone and time format), sent again as any stop push while APNs does not accept it.
+- **Acknowledge for everyone** (`until` null): the same, with the subtitle
+  `Acknowledged by <device name>`, and no snooze is kept.
+- The snooze moves the alarm revision of each of the patient's devices in the same write,
+  so a check that read a device before it sends nothing (see One check, one write), and the
+  patient's alarms are checked at once.
+- `DELETE /v1/device/alarm/{id}/jointsnooze` ends the joint snooze of the alarm's type from
+  any phone. `/v1/me` lists the joint snoozes that have not ended (`patient.jointSnoozes`),
+  so each phone can show them.
+- Snooze All and Mute stay per phone; they are never joint.
 
 **Speak BG**: with `speakBG` on, each device with `alarms: true` and APNs registered
 gets a speak push for a new reading that meets LoopFollow's speak conditions

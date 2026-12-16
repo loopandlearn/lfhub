@@ -25,6 +25,7 @@ internal sealed class FakeStore(TimeProvider time) : IHubStore
     {
         public Guid Id { get; init; } = Guid.NewGuid();
         public Guid PatientId { get; init; }
+        public string Name { get; set; } = "Test phone";
         public JsonObject Settings { get; set; } = new();
         public ApnsConfig? Apns { get; set; }
         public bool ApnsKeyDoesNotOpen { get; set; }
@@ -57,7 +58,7 @@ internal sealed class FakeStore(TimeProvider time) : IHubStore
         {
             Id = Id,
             PatientId = PatientId,
-            Name = "Test phone",
+            Name = Name,
             Settings = (JsonObject)Settings.DeepClone(),
             Apns = Apns,
             ApnsKeyDoesNotOpen = ApnsKeyDoesNotOpen,
@@ -139,6 +140,32 @@ internal sealed class FakeStore(TimeProvider time) : IHubStore
             row.AlarmStateJson = JsonSerializer.Serialize(state);
         }
     }
+
+    public Task AlarmHandledAsync(Guid deviceId, Guid alarmId)
+    {
+        AlarmHandled(deviceId, alarmId);
+        return Task.CompletedTask;
+    }
+
+    /// The joint snoozes by patient and alarm type, as lfhub.joint_snoozes holds them.
+    public Dictionary<(Guid Patient, string Type), JointSnooze> JointSnoozes { get; } = [];
+
+    public Task<List<JointSnooze>> JointSnoozesAsync(Guid patientId, DateTime now) =>
+        Task.FromResult(JointSnoozes.Where(j => j.Key.Patient == patientId && j.Value.Until > now)
+            .Select(j => j.Value).OrderBy(j => j.AlarmType, StringComparer.Ordinal).ToList());
+
+    public Task SetJointSnoozeAsync(Guid patientId, JointSnooze snooze)
+    {
+        foreach (var ended in JointSnoozes.Where(j => j.Key.Patient == patientId && j.Key.Type != snooze.AlarmType &&
+                     j.Value.Until <= snooze.At).Select(j => j.Key).ToList())
+            JointSnoozes.Remove(ended);
+        JointSnoozes[(patientId, snooze.AlarmType)] = snooze;
+        foreach (var row in Devices.Values.Where(d => d.PatientId == patientId)) row.AlarmRev++;
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> EndJointSnoozeAsync(Guid patientId, string alarmType) =>
+        Task.FromResult(JointSnoozes.Remove((patientId, alarmType)));
 
     public Task<List<Patient>> PatientsWithSourceAsync() => Task.FromResult(Patients.Where(p => p.HasSource).ToList());
 

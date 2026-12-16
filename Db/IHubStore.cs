@@ -17,6 +17,10 @@ public interface IHubStore
         IReadOnlyCollection<Guid> disable);
     Task<bool> RecordAlarmPushAsync(Guid deviceId, Guid alarmId, DateTime firedAt, DateTime at, string status);
     Task IssueReceiptAsync(string tokenHash, Guid deviceId, Guid alarmId, DateTime firedAt, DateTime at);
+    Task AlarmHandledAsync(Guid deviceId, Guid alarmId);
+    Task<List<JointSnooze>> JointSnoozesAsync(Guid patientId, DateTime now);
+    Task SetJointSnoozeAsync(Guid patientId, JointSnooze snooze);
+    Task<bool> EndJointSnoozeAsync(Guid patientId, string alarmType);
 
     /// <summary>
     /// Takes the lock that lets one hub instance run the engine, or null while another

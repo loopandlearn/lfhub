@@ -27,6 +27,17 @@ public sealed record Patient(
     public override string ToString() => $"Patient {Id}";
 }
 
+/// <summary>
+/// The patient's joint alarms of one type, snoozed for everyone from one phone: on every
+/// phone, each joint alarm of <paramref name="AlarmType"/> counts as snoozed until
+/// <paramref name="Until"/>.
+/// </summary>
+/// <param name="AlarmType">The alarm type's raw value, as in the alarm export ("Low BG Alert").</param>
+/// <param name="ByDeviceId">The device it was snoozed on; null once that device is removed.</param>
+/// <param name="ByName">That device's name when it snoozed.</param>
+/// <param name="At">When it was snoozed.</param>
+public sealed record JointSnooze(string AlarmType, DateTime Until, Guid? ByDeviceId, string ByName, DateTime At);
+
 public sealed record ApnsConfig(
     string Token,
     string Environment,
