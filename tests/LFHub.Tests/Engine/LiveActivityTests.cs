@@ -96,6 +96,7 @@ public class LiveActivityTests
         Assert.Equal(Unix(h.Now.AddMinutes(12)), push.Aps["stale-date"]!.GetValue<long>());
         Assert.Equal("passive", push.Aps["interruption-level"]!.GetValue<string>());
         Assert.Equal("", push.Aps["alert"]!["title"]!.GetValue<string>());
+        Assert.Equal("blank.wav", push.Aps["alert"]!["sound"]!.GetValue<string>());
         Assert.Equal(Unix(h.Now.AddMinutes(10)).ToString(System.Globalization.CultureInfo.InvariantCulture), push.Headers!["apns-expiration"]);
         Assert.Equal("org.example.app.la.start", push.Headers!["apns-collapse-id"]);
 

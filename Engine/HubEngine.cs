@@ -587,7 +587,8 @@ public sealed partial class HubEngine : BackgroundService
     }
 
     /// <summary>
-    /// Starts a fresh activity with the payload LoopFollow's push-to-start uses.
+    /// Starts a fresh activity with the payload LoopFollow's push-to-start uses, plus the
+    /// request for the activity's update token and a silent alert sound.
     /// The old activity keeps receiving updates until the app reports the new
     /// one's token; the app ends the old one when it adopts the new. The deadline
     /// stays where it is until then, so the renewal is retried every 30 minutes.
@@ -614,8 +615,8 @@ public sealed partial class HubEngine : BackgroundService
             ["content-state"] = ContentState(snapshot, now),
             // The start asks iOS for the activity's update token, which the app reports.
             ["input-push-token"] = 1,
-            // iOS drops a start without an alert; empty and passive keeps it silent.
-            ["alert"] = new JsonObject { ["title"] = "", ["body"] = "" },
+            // iOS drops a start without an alert. blank.wav is the silent sound in LoopFollow's bundle.
+            ["alert"] = new JsonObject { ["title"] = "", ["body"] = "", ["sound"] = "blank.wav" },
             ["interruption-level"] = "passive",
         };
         var headers = new Dictionary<string, string>

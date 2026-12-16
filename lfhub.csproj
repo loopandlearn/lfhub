@@ -8,7 +8,7 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <!-- Published as one native executable; the image is built by the Dockerfile. -->
     <PublishAot>true</PublishAot>
-    <Version>0.10.0</Version>
+    <Version>0.11.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
